@@ -82,7 +82,7 @@ jobs:
             echo ""
             echo "🛠️  Test locally:"
             echo "   yamllint --strict --config-file .yamllint ."
-            echo "   actionlint .github/workflows/*.yml"
+            echo "   npx @kjanat/actionlint@1.17.1"
             echo "   shellcheck scripts/**/*.sh"
             exit 1
           fi

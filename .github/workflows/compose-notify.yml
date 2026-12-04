@@ -110,7 +110,7 @@ jobs:
             **⚙️ Workflow Issues:**
             • GitHub Actions workflow validation failed
             • Review the **Workflow Validation** job for details
-            • Test locally: `actionlint .github/workflows/*.yml`' || '' }}${{ inputs.lint-result == 'failure' && '
+            • Test locally: `npx @kjanat/actionlint@1.17.1`' || '' }}${{ inputs.lint-result == 'failure' && '
 
             **📋 Stack Validation:**
             • Review stack validation errors in workflow logs
