@@ -53,6 +53,14 @@
         "docker-compose"
       ],
       "pinDigests": false
+    },
+    {
+      "description": "actionlint as ONE dependency: the `kjanat/actionlint` GitHub Action (github-actions manager) and the `@kjanat/actionlint@X.Y.Z` local-run strings (the last customManager, copied from owine/renovate-config#195) bump on one branch, so the `npx` instruction always names the version CI runs. Mirrors the `actionlint` rule in owine/renovate-config, minus two parts (below). MUST STAY THE LAST packageRule: the first rule here puts every non-major into `all non-major dependencies`, and when several matching rules set groupName the later one wins, so only last place makes `actionlint` the group for non-majors as well as majors. Any rule added after this one that sets groupName on these packages would take them back. NO automerge here on purpose: packageRules merge, so the earlier rules' `automerge: true` (+ `ignoreTests`) for non-majors and `automerge: false` for majors carry through unchanged. NOT COPIED from renovate-config: `semanticCommitType: ci` and the automerge.json rule that routes actionlint onto `all non-major ci dependencies`. Those exist to keep `ci:` changes out of release notes in repos that run release-drafter. This repo publishes no releases, and :semanticPrefixFixDepsChoreOthers titles every dependency PR `chore(deps)`, so neither has anything to protect here.",
+      "matchPackageNames": [
+        "kjanat/actionlint",
+        "@kjanat/actionlint"
+      ],
+      "groupName": "actionlint"
     }
   ],
   "customManagers": [
@@ -68,6 +76,21 @@
         "runner:[ \\t]*\\n(?:[ \\t]+[a-z-]+:[ \\t]*\\S[^\\n]*\\n){0,6}?[ \\t]+default:[ \\t]*[\"']?(?<depName>ubuntu|windows|macos)-(?<currentValue>[0-9][^\\s\"',\\]}]*)"
       ],
       "datasourceTemplate": "github-runners"
+    },
+    {
+      "description": "Track the npm `@kjanat/actionlint@X.Y.Z` strings that tell a human how to run CI's actionlint locally. COPY of the `@kjanat/actionlint` customManager in owine/renovate-config/default.json; the original is owine/renovate-config#195 (61f4891). managerFilePatterns, matchStrings, datasourceTemplate and versioningTemplate are copied character for character; only this description is adapted. Same arrangement as the github-runners manager above: this repo is its own hub and does NOT extend that preset (settled 2026-05-19), Renovate resolves no link between the two copies, and any edit to the patterns must be applied BY HAND to both. Here, compose-lint.yml and workflow-lint.yml lint with `uses: kjanat/actionlint@<sha> # v1.17.1`, which the github-actions manager tracks natively, while README.md, CLAUDE.md, workflow-lint.yml's failure echo and compose-notify.yml's Discord hint (a string literal inside `${{ }}`) say `npx @kjanat/actionlint@X.Y.Z`. Renovate could not see those strings, so every Action bump left the local instruction one version behind CI. The `actionlint` packageRule (last in packageRules) puts both on one branch. INVARIANT — the LEADING `@` is load-bearing: it is the npm scope sigil, so it makes `depName` the real npm package `@kjanat/actionlint` rather than the unscoped `kjanat/actionlint` (no such npm package), and it keeps out any Action-style ref `kjanat/actionlint@…`, which has no `@` before `kjanat` and belongs to the github-actions manager. Two guards cover the Action ref `kjanat/actionlint@<sha> # v1.17.1`: that leading `@`, and the `X.Y.Z` value shape, because a 40-hex SHA has no dots. The value shape, with `\\d` straight after the version `@`, also rejects a tag-style `@kjanat/actionlint@v1.17.1`, and the `@` right after `actionlint` rejects a longer name (`@kjanat/actionlint-extra`). The tests that pin both guards (test/custom-managers.mjs) live in renovate-config; this repo has none, which is one more reason to keep the copy byte-identical. The pattern has no inter-field separators; any added later must use `[ \\t]`, never `\\s` (see the first manager). FILE LIST — deliberately explicit, NO catch-all `*.md`: root markdown, nested READMEs (here also scripts/testing/README.md), `.github/*.md`, and `.github/workflows/*.yml` for hints a workflow step echoes. Dated plan, spec and runbook docs under docs/superpowers/ record what was true on their date and must never be rewritten; none of these patterns reach them, and a catch-all would. ACCEPTED GAP: the root pattern also reaches a root CHANGELOG.md, which is history too. It cannot be carved out: managerFilePatterns has no `!` negation (getMatchingFiles ORs each pattern on its own) and RE2 has no lookahead. This repo has no CHANGELOG.md today; if one is added, nothing should write this string into it. `versioningTemplate: npm`, not the github-actions semver of the Action: same numbers, and npm versioning is what the npm datasource's releases are ordered by.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^[^/]+\\.md$/",
+        "/(^|/)README\\.md$/",
+        "/^\\.github/[^/]+\\.md$/",
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?<depName>@kjanat/actionlint)@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm",
+      "versioningTemplate": "npm"
     }
   ]
 }
