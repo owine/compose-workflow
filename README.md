@@ -220,9 +220,7 @@ Re-enable by uncommenting and pushing; `up --wait` recreates the service.
 
 ```bash
 # Lint workflow files
-actionlint .github/workflows/compose-lint.yml \
-           .github/workflows/deploy.yml \
-           .github/workflows/workflow-lint.yml
+npx @kjanat/actionlint@1.17.1   # lints .github/workflows/ by default
 yamllint --strict .github/workflows/*.yml
 
 # Lint deployment scripts
@@ -273,7 +271,7 @@ For self-hosted runner setup or migration of a new host, see [the runbook](docs/
 
 ## Contributing
 
-1. Run `actionlint`, `yamllint --strict`, and `shellcheck` on changed files
+1. Run `npx @kjanat/actionlint@1.17.1`, `yamllint --strict`, and `shellcheck` on changed files
 2. Update CLAUDE.md and README.md when behavior changes
 3. For breaking changes (new required input on a reusable workflow), bump every caller's SHA pin in the same push session — Renovate eventually does this but with a window of broken deploys in between
 

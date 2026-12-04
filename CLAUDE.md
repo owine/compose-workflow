@@ -214,9 +214,7 @@ The previously-existing `deploy-stacks.sh`, `health-check.sh`, `rollback-stacks.
 
 ```bash
 # Lint workflow files
-actionlint .github/workflows/compose-lint.yml \
-           .github/workflows/deploy.yml \
-           .github/workflows/workflow-lint.yml
+npx @kjanat/actionlint@1.17.1   # lints .github/workflows/ by default
 yamllint --strict .github/workflows/*.yml
 
 # Lint deployment scripts
@@ -284,7 +282,7 @@ docker compose -f stack/compose.yaml config
 
 ### Updating Workflows
 
-1. Run `actionlint` and `yamllint --strict` on the modified workflow file
+1. Run `npx @kjanat/actionlint@1.17.1` and `yamllint --strict` on the modified workflow file
 2. For bash logic changes, run `shellcheck` on the affected script
 3. For deploy.yml changes, callers will pick up the new SHA via Renovate auto-bumps. Breaking changes (new required input) need a coordinated push: bump every caller's pin in the same minute to avoid a window of broken deploys
 4. Update CLAUDE.md and README.md when behavior changes
