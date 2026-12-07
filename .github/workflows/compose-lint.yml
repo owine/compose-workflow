@@ -98,13 +98,13 @@ jobs:
         continue-on-error: true
 
       - name: Configure 1Password Service Account
-        uses: 1password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2  # v5.0.1
+        uses: 1password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
         with:
           service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
 
       - name: Load registry credentials
         id: creds
-        uses: 1password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2  # v5.0.1
+        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
         with:
           unset-previous: true
         env:
@@ -257,7 +257,7 @@ jobs:
       # always validates since a manual lint implies wanting the full check.
       - name: Set up Node.js for Renovate validator
         if: steps.renovate-changed.outputs.any_changed == 'true' || github.event_name == 'workflow_dispatch'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
