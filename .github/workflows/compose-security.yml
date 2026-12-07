@@ -96,14 +96,14 @@ jobs:
       # --- GitGuardian (push events only) ---------------------------------
       - name: Configure 1Password Service Account
         if: inputs.event-name == 'push'
-        uses: 1password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2  # v5.0.1
+        uses: 1password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
         with:
           service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
 
       - name: Load GitGuardian credentials
         id: op-load-secret
         if: inputs.event-name == 'push'
-        uses: 1password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2  # v5.0.1
+        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
         with:
           unset-previous: true
         env:
@@ -123,7 +123,7 @@ jobs:
 
       - name: Unload GitGuardian credentials
         if: always() && inputs.event-name == 'push'
-        uses: 1password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2  # v5.0.1
+        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
         with:
           unset-previous: true
 
