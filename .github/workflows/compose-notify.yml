@@ -15,11 +15,6 @@ on:
         description: "JSON array of validated stack names (for display)"
         required: true
         type: string
-      gitguardian-result:
-        description: "DEPRECATED: ignored since 2026-12; remove once docker-piwine and docker-piwine-office stop passing it"
-        required: false
-        type: string
-        default: ''
       trivy-result:
         description: "Result of Trivy IaC scan job (success/failure/skipped)"
         required: true

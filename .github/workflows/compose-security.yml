@@ -24,26 +24,6 @@ on:
         required: false
         type: string
         default: 'main'
-      github-event-before:
-        description: "DEPRECATED: ignored since 2026-12; remove once docker-piwine and docker-piwine-office stop passing it"
-        required: false
-        type: string
-        default: ''
-      github-event-base:
-        description: "DEPRECATED: ignored since 2026-12; remove once docker-piwine and docker-piwine-office stop passing it"
-        required: false
-        type: string
-        default: ''
-      github-pull-base-sha:
-        description: "DEPRECATED: ignored since 2026-12; remove once docker-piwine and docker-piwine-office stop passing it"
-        required: false
-        type: string
-        default: ''
-      github-default-branch:
-        description: "DEPRECATED: ignored since 2026-12; remove once docker-piwine and docker-piwine-office stop passing it"
-        required: false
-        type: string
-        default: 'main'
       event-name:
         description: "GitHub event name (github.event_name)"
         required: false
