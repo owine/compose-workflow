@@ -14,7 +14,7 @@ Adding another? See [`docs/superpowers/runbooks/adding-a-new-host.md`](docs/supe
 
 ## Key Features
 
-- 🔒 **Security first** — input validation, GitGuardian secret scanning, 1Password integration
+- 🔒 **Security first** — input validation, Trivy IaC scanning, 1Password integration (secret scanning is the GitGuardian GitHub App + GitHub push protection, not a workflow step)
 - 🏠 **Self-hosted deploy** — no inbound network access required; runner pulls jobs from GitHub
 - 🔄 **Automatic rollback** — `git reset --hard <previous_sha>` + redeploy on deploy or health failure
 - 🔍 **Failure diagnostics** — on stack failure, dumps `docker compose ps -a`, healthcheck history (`.State.Health.Log`), and scoped service logs
@@ -26,7 +26,7 @@ Adding another? See [`docs/superpowers/runbooks/adding-a-new-host.md`](docs/supe
 
 ### `compose-lint.yml` — validation
 
-Parallel GitGuardian + yamllint + `docker compose config` validation. Runs on GitHub-hosted runners (no host access needed).
+yamllint + `docker compose config` validation. Runs on GitHub-hosted runners (no host access needed).
 
 ```yaml
 jobs:
@@ -121,7 +121,7 @@ self-hosted-runner:
 
 Calling repos need exactly **one** secret:
 
-- `OP_SERVICE_ACCOUNT_TOKEN` — 1Password service account token. Used by both lint (GitGuardian API key) and deploy (env-file resolution + multi-registry credentials + Discord webhook).
+- `OP_SERVICE_ACCOUNT_TOKEN` — 1Password service account token. Used by both lint (registry credentials + Discord webhook) and deploy (env-file resolution + multi-registry credentials + Discord webhook).
 
 The previously-required `SSH_USER` / `SSH_HOST` secrets were deleted from all three caller repos on 2026-05-03; only `OP_SERVICE_ACCOUNT_TOKEN` remains.
 
@@ -134,7 +134,6 @@ op://Docker/ghcr-pat/{username,pat}
 op://Docker/docker-hub/{username,token}
 op://Docker/gitlab-registry/{username,token}
 op://Docker/gitlab-container-zenterprise/{username,token}
-op://Docker/gitguardian/api_key
 ```
 
 ### Self-hosted runner host requirements
@@ -260,7 +259,6 @@ shellcheck scripts/deployment/*.sh scripts/linting/*.sh
 | `git reset --hard` permission denied | `umask 002` missing in admin user's `.zshrc`/`.bashrc` — see runbook |
 | Stack fails with no log lines | Check the failure diagnostic dump in the run — `compose ps -a` + `inspect Health.Log` + scoped `compose logs` should be there |
 | Discord embed wrong color | Verify the `case` statement in notify job's status step still maps `healthy → success` and `failed → failure` |
-| GitGuardian failure | Verify `OP_SERVICE_ACCOUNT_TOKEN` and that the 1P service account has access to the GitGuardian API key |
 
 For self-hosted runner setup or migration of a new host, see [the runbook](docs/superpowers/runbooks/self-hosted-runner-migration.md).
 

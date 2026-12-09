@@ -15,9 +15,8 @@ This repository contains **reusable GitHub Actions workflows** that provide cent
 Three reusable workflows live in `.github/workflows/`:
 
 #### 1. Compose Lint Workflow (`compose-lint.yml`)
-- **Purpose**: Validates Docker Compose files and detects secrets
+- **Purpose**: Validates Docker Compose files
 - **Features**:
-  - GitGuardian scanning for secret detection (push events only)
   - YAML linting with yamllint
   - Docker Compose validation
   - Parallel execution of all validation tasks
@@ -69,7 +68,7 @@ A prior attempt (~2026-04-27) used `tailscale/github-action` to dial *into* host
 
 Calling repositories need exactly **one** secret:
 
-- `OP_SERVICE_ACCOUNT_TOKEN` — 1Password service account token. Used by both `compose-lint.yml` (for GitGuardian's API key) and `deploy.yml` (for `op run` env-file resolution + multi-registry credentials + Discord webhook).
+- `OP_SERVICE_ACCOUNT_TOKEN` — 1Password service account token. Used by both lint (`compose-lint.yml` registry credentials, `compose-notify.yml` Discord webhook) and `deploy.yml` (for `op run` env-file resolution + multi-registry credentials + Discord webhook).
 
 The previously-required `SSH_USER` / `SSH_HOST` secrets were deleted from all three caller repos on 2026-05-03; only `OP_SERVICE_ACCOUNT_TOKEN` remains.
 
@@ -196,7 +195,7 @@ Used by `compose-lint.yml`:
 - **`lib/env-helpers.sh`** — `create_temp_env()` generates temporary .env files with placeholders, eliminating env warnings during compose validation
 - **`lib/common.sh`** — colored logging, `validate_stack_name`, GitHub Actions output helpers
 - **`validate-stack.sh`** — parallel YAML lint + `docker compose config` per stack
-- **`lint-summary.sh`** — aggregates GitGuardian, actionlint, and stack-validation results into a final status report
+- **`lint-summary.sh`** — aggregates actionlint and stack-validation results into a final status report
 
 ### `scripts/deployment/`
 
@@ -236,8 +235,7 @@ docker compose -f stack/compose.yaml config
 
 ### Lint Pipeline
 
-- Parallel GitGuardian + YAML lint
-- GitGuardian secret detection on push events (1Password-backed API key)
+- Secret scanning is NOT a workflow step: the GitGuardian GitHub App checks every PR, and GitHub secret scanning + push protection cover the repos. `compose-security.yml` runs only the Trivy IaC scan (ggshield removed 2026-12)
 - yamllint formatting validation
 - `docker compose config` syntax validation
 - Single `lint` job: actionlint runs as a step, then every stack is validated sequentially in one runner (a `failed=()` loop preserves the old matrix's `fail-fast: false` without per-stack runner startup). Posts one `lint / lint` status check.
@@ -261,7 +259,7 @@ docker compose -f stack/compose.yaml config
 ### Secret Management
 
 - All secrets use 1Password references (`op://Vault/Item/field`)
-- GitGuardian scanning prevents accidental secret commits
+- GitGuardian GitHub App (PR checks) + GitHub push protection catch accidental secret commits
 - 1Password service account token provides CI/CD access
 - Secrets resolve at runtime via `op run --env-file=…` and `1password/load-secrets-action`
 - Multi-registry credentials (ghcr/dockerhub/gitlab/gitlab-zenterprise) cached in the runner host's `~/.docker/config.json` via `docker/login-action` with `logout: false`

@@ -3,9 +3,6 @@ name: Security Scanning
 on:
   workflow_call:
     outputs:
-      gitguardian-result:
-        description: "Result of GitGuardian scan (success/failure/skipped)"
-        value: ${{ jobs.security.outputs.gitguardian-result }}
       trivy-result:
         description: "Result of Trivy IaC scan (success/failure/skipped)"
         value: ${{ jobs.security.outputs.trivy-result }}
@@ -28,22 +25,22 @@ on:
         type: string
         default: 'main'
       github-event-before:
-        description: "GitHub event before SHA (github.event.before)"
+        description: "DEPRECATED: ignored since 2026-12; remove once docker-piwine and docker-piwine-office stop passing it"
         required: false
         type: string
         default: ''
       github-event-base:
-        description: "GitHub event base SHA (github.event.base)"
+        description: "DEPRECATED: ignored since 2026-12; remove once docker-piwine and docker-piwine-office stop passing it"
         required: false
         type: string
         default: ''
       github-pull-base-sha:
-        description: "GitHub pull request base SHA (github.event.pull_request.base.sha)"
+        description: "DEPRECATED: ignored since 2026-12; remove once docker-piwine and docker-piwine-office stop passing it"
         required: false
         type: string
         default: ''
       github-default-branch:
-        description: "GitHub repository default branch (github.event.repository.default_branch)"
+        description: "DEPRECATED: ignored since 2026-12; remove once docker-piwine and docker-piwine-office stop passing it"
         required: false
         type: string
         default: 'main'
@@ -64,15 +61,14 @@ on:
         default: 'ubuntu-26.04'
 
 jobs:
-  # Single job: GitGuardian (push-only) + Trivy run as steps on ONE runner.
-  # Previously these were two parallel jobs plus a third 'results' job whose
-  # only purpose was to echo the two job results into outputs — three runners
-  # for what one runner does. A single shared checkout also replaces two.
+  # Trivy IaC config scan. Secret scanning is not done here: the GitGuardian
+  # GitHub App posts "GitGuardian Security Checks" on every PR, and GitHub
+  # secret scanning + push protection cover the repos themselves. The in-
+  # workflow ggshield step (push events only) was removed 2026-12.
   security:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     outputs:
-      gitguardian-result: ${{ steps.results.outputs.gitguardian-result }}
       trivy-result: ${{ steps.results.outputs.trivy-result }}
     steps:
       - name: Checkout target repository
@@ -80,7 +76,6 @@ jobs:
         with:
           repository: ${{ inputs.target-repository }}
           ref: ${{ inputs.target-ref }}
-          fetch-depth: 0  # full history so GitGuardian can scan multiple commits
 
       - name: Display version information
         run: |
@@ -93,41 +88,6 @@ jobs:
           echo "Runner: ${{ runner.os }} ${{ runner.arch }}"
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-      # --- GitGuardian (push events only) ---------------------------------
-      - name: Configure 1Password Service Account
-        if: inputs.event-name == 'push'
-        uses: 1password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
-        with:
-          service-account-token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-
-      - name: Load GitGuardian credentials
-        id: op-load-secret
-        if: inputs.event-name == 'push'
-        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
-        with:
-          unset-previous: true
-        env:
-          GITGUARDIAN_API_KEY: "op://Docker/gitguardian/api_key"
-
-      - name: Run GitGuardian scan
-        id: gitguardian
-        if: inputs.event-name == 'push'
-        continue-on-error: true
-        uses: GitGuardian/ggshield-action@60b8b0ad58c307757756e0aa127e23170ef73c2f # v1.57.0
-        env:
-          GITHUB_PUSH_BEFORE_SHA: ${{ inputs.github-event-before }}
-          GITHUB_PUSH_BASE_SHA: ${{ inputs.github-event-base }}
-          GITHUB_PULL_BASE_SHA: ${{ inputs.github-pull-base-sha }}
-          GITHUB_DEFAULT_BRANCH: ${{ inputs.github-default-branch }}
-          GITGUARDIAN_API_KEY: ${{ steps.op-load-secret.outputs.GITGUARDIAN_API_KEY }}
-
-      - name: Unload GitGuardian credentials
-        if: always() && inputs.event-name == 'push'
-        uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
-        with:
-          unset-previous: true
-
-      # --- Trivy IaC scan (all events) -----------------------------------
       - name: Run Trivy IaC scan
         id: trivy
         continue-on-error: true
@@ -143,21 +103,16 @@ jobs:
         id: results
         if: always()
         env:
-          GITGUARDIAN_OUTCOME: ${{ steps.gitguardian.outcome }}
           TRIVY_OUTCOME: ${{ steps.trivy.outcome }}
         run: |
-          # steps.<id>.outcome is success/failure/skipped — on non-push events
-          # the gitguardian step is skipped, yielding 'skipped' exactly as the
-          # old gitguardian job did. compose-notify treats skipped as passing.
-          echo "gitguardian-result=$GITGUARDIAN_OUTCOME" >> "$GITHUB_OUTPUT"
+          # steps.<id>.outcome is success/failure/skipped.
           echo "trivy-result=$TRIVY_OUTCOME" >> "$GITHUB_OUTPUT"
 
-          echo "🔒 GitGuardian: $GITGUARDIAN_OUTCOME"
-          echo "🛡️  Trivy IaC:   $TRIVY_OUTCOME"
+          echo "🛡️  Trivy IaC: $TRIVY_OUTCOME"
 
-          # Outputs written above before we fail, so results still propagate.
-          if [[ "$GITGUARDIAN_OUTCOME" == "failure" || "$TRIVY_OUTCOME" == "failure" ]]; then
-            echo "::error::Security scan failed (gitguardian=$GITGUARDIAN_OUTCOME, trivy=$TRIVY_OUTCOME)"
+          # Output written above before we fail, so the result still propagates.
+          if [[ "$TRIVY_OUTCOME" == "failure" ]]; then
+            echo "::error::Security scan failed (trivy=$TRIVY_OUTCOME)"
             exit 1
           fi
           echo "🎉 Security scans passed"
