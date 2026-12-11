@@ -100,6 +100,26 @@ verdict "malformed before -> fail" fail "$BAD" "$A"
 verdict "missing file -> fail" fail "$TMPROOT/nope" "$A"
 check "non-object entries -> fail" '"fail"' 0 '.verdict' -- classify --before "$(snap '"x"')" --after "$A"
 
+echo "== converged =="
+
+# h <service> <hash> [image] / a <service> <hash> [image] -> desired/actual lines
+h() { jq -cn --arg s "$1" --arg h "$2" --arg i "${3:-}" '{service: $s, hash: $h, image: $i}'; }
+conv() { check "$1" "$2" 0 '.converged' -- converged --desired "$3" --actual "$4"; }
+
+D=$(snap "$(h app H2 img2)" "$(h side S1 img1)")
+conv "every service at its desired hash and image" true "$D" "$(snap "$(h app H2 img2)" "$(h side S1 img1)")"
+conv "up failed before recreating app (old hash)" false "$D" "$(snap "$(h app H1 img2)" "$(h side S1 img1)")"
+check "stale names the service" '["app"]' 0 '.stale' -- converged --desired "$D" --actual "$(snap "$(h app H1 img2)" "$(h side S1 img1)")"
+conv "same config, image tag moved but not recreated" false "$D" "$(snap "$(h app H2 img1)" "$(h side S1 img1)")"
+conv "desired service has no container" false "$D" "$(snap "$(h side S1 img1)")"
+check "missing names the service" '["app"]' 0 '.missing' -- converged --desired "$D" --actual "$(snap "$(h side S1 img1)")"
+conv "orphan container left behind" false "$D" "$(snap "$(h app H2 img2)" "$(h side S1 img1)" "$(h old O1 img1)")"
+conv "one of two replicas stale" false "$D" "$(snap "$(h app H2 img2)" "$(h app H1 img2)" "$(h side S1 img1)")"
+conv "no image ref (build-only): hash alone decides" true "$(snap "$(h app H2)")" "$(snap "$(h app H2 whatever)")"
+conv "unresolvable image ref sentinel never matches" false "$(snap "$(h app H2 unresolved)")" "$(snap "$(h app H2 img2)")"
+conv "empty desired set is never converged" false "$(snap)" "$(snap)"
+conv "malformed desired -> not converged" false "$BAD" "$(snap "$(h app H2 img2)")"
+
 echo "== readiness =="
 
 ready() { check "$1" "\"$2\"" 0 '.state' -- readiness --snapshot "$3" --exempt-ids "$4"; }
@@ -125,6 +145,7 @@ check "unknown subcommand" 'null' 1 '.' -- bogus
 check "unknown flag" 'null' 1 '.' -- classify --bogus x
 check "classify missing --after" 'null' 1 '.' -- classify --before "$B"
 check "flag without value" 'null' 1 '.' -- readiness --snapshot
+check "converged missing --actual" 'null' 1 '.' -- converged --desired "$B"
 
 echo
 echo "Passed: $PASS  Failed: $FAIL"

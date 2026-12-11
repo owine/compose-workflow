@@ -12,6 +12,7 @@
 #
 # Usage:
 #   preexisting-unhealthy.sh classify  --before <file> --after <file>
+#   preexisting-unhealthy.sh converged --desired <file> --actual <file>
 #   preexisting-unhealthy.sh readiness --snapshot <file> [--exempt-ids <json>]
 #
 # Snapshot files hold `docker compose ps -a --format json` output: one JSON
@@ -27,6 +28,23 @@
 #   - was already failing in --before.
 # Anything else, including no failing container at all (the failure is then
 # unexplained), is "fail". Doubt always resolves to "fail", never the reverse.
+#
+# converged answers "did `up` apply this commit before it failed?". Without it,
+# an `up` that failed before changing anything (a config error, a recreate
+# that left no container) would leave only the old containers, the broken one
+# among them, and they would classify as "preexisting" and pass.
+#   --desired: NDJSON {service, hash, image} per service Compose wants, with
+#              hash from `docker compose config --hash '*'` and image the local
+#              image ID the service's image ref resolves to ("" = no image ref,
+#              not checked; any other value that matches no container is
+#              stale, so pass a sentinel when the ref can't be resolved)
+#   --actual:  NDJSON {service, hash, image} per container of the project, from
+#              its com.docker.compose.service / .config-hash labels and .Image
+# Prints {"converged":bool,"missing":[svc],"stale":[svc],"orphans":[svc]}:
+# converged only when every desired service has at least one container, every
+# container of a desired service has its hash (and image, when given), and no
+# container belongs to a service that is no longer desired. An empty desired
+# set is never converged.
 #
 # readiness prints {"state":"ready"|"pending"|"failed","failing":[names],"pending":[names]}
 # for the containers in --snapshot whose ID is not in --exempt-ids (a JSON array
@@ -80,6 +98,7 @@ load_snapshot() {
 usage_error() {
   log_error "$1"
   log_error "usage: $0 classify --before <file> --after <file>"
+  log_error "       $0 converged --desired <file> --actual <file>"
   log_error "       $0 readiness --snapshot <file> [--exempt-ids <json>]"
   exit 1
 }
@@ -112,6 +131,40 @@ cmd_classify() {
         exempt: (if ($failing | length) > 0 and ($pre | length) == ($failing | length)
                  then ($pre | map(brief)) else [] end),
         failing: ($failing | map(brief))
+      }'
+}
+
+cmd_converged() {
+  local desired_file="" actual_file=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --desired) [[ $# -ge 2 ]] || usage_error "--desired needs a value"; desired_file=$2; shift 2 ;;
+      --actual)  [[ $# -ge 2 ]] || usage_error "--actual needs a value";  actual_file=$2;  shift 2 ;;
+      *) usage_error "Unknown argument: $1" ;;
+    esac
+  done
+  [[ -n "$desired_file" && -n "$actual_file" ]] || usage_error "converged needs --desired and --actual"
+
+  local desired actual
+  if ! desired=$(load_snapshot "$desired_file") || ! actual=$(load_snapshot "$actual_file"); then
+    log_warning "preexisting-unhealthy: unreadable desired/actual state; reporting not converged"
+    jq -cn '{converged: false, missing: [], stale: [], orphans: []}'
+    return 0
+  fi
+
+  jq -cn --argjson desired "$desired" --argjson actual "$actual" '
+    ($desired | map(.service)) as $want
+    | ($desired | map(.service as $s | select(($actual | map(.service) | index($s)) | not) | $s)) as $missing
+    | ($desired | map(. as $d
+        | select(any($actual[]; .service == $d.service
+                 and (.hash != $d.hash
+                      or (($d.image // "") != "" and .image != $d.image))))
+        | .service)) as $stale
+    | ($actual | map(.service as $s | select(($want | index($s)) | not) | $s) | unique) as $orphans
+    | {
+        converged: (($desired | length) > 0
+                    and ($missing | length) == 0 and ($stale | length) == 0 and ($orphans | length) == 0),
+        missing: $missing, stale: $stale, orphans: $orphans
       }'
 }
 
@@ -156,6 +209,7 @@ cmd_readiness() {
 sub=$1; shift
 case $sub in
   classify)  cmd_classify "$@" ;;
+  converged) cmd_converged "$@" ;;
   readiness) cmd_readiness "$@" ;;
   *) usage_error "Unknown subcommand: $sub" ;;
 esac

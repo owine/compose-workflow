@@ -597,43 +597,111 @@ jobs:
           # first unhealthy one, so a sidecar that broke hours earlier (e.g.
           # after a dockerd restart) and that this commit never touched fails
           # the stack exactly like a bad bump would; rolling the commit back
-          # cannot fix it. tolerate_preexisting <stack> <baseline-file> lets
-          # the stack pass only when every failing container kept its pre-`up`
-          # container ID and was already failing in the baseline (see
-          # scripts/deployment/preexisting-unhealthy.sh), and then everything
-          # else in the stack becomes ready on its own: Compose stopped
-          # waiting at the first failure, so the rest is polled here rather
-          # than with a second `up`, which would re-run finished one-shots.
-          # Each exempted container is appended to $PREEXISTING_LOG for the
-          # health-check job and the notification.
+          # cannot fix it. tolerate_preexisting <stack> <baseline> <deadline>
+          # lets the stack pass only when (see
+          # scripts/deployment/preexisting-unhealthy.sh):
+          #   1. every failing container kept its pre-`up` container ID and was
+          #      already failing in the baseline (classify),
+          #   2. `up` applied this commit anyway: every service's container
+          #      carries the config hash and image ID Compose wants now, and no
+          #      orphan is left (converged). Without this an `up` that failed
+          #      before changing anything would pass on the old containers,
+          #   3. everything else in the stack becomes ready (readiness).
+          #      Compose stopped waiting at the first failure, so the rest is
+          #      polled here rather than with a second `up`, which would re-run
+          #      finished one-shots.
+          # All of it shares the stack's SERVICE_STARTUP_TIMEOUT deadline, and
+          # every docker call is bounded by what is left of it, so a hung
+          # daemon cannot stretch a stack past its budget. Each exempted
+          # container is appended to $PREEXISTING_LOG for the health-check job
+          # and the notification.
           PREEXISTING="$RUNNER_TEMP/preexisting/preexisting-unhealthy.sh"
           PREEXISTING_LOG="$RUNNER_TEMP/preexisting-unhealthy.ndjson"
           : > "$PREEXISTING_LOG"
+
+          # budget <deadline> <max>: seconds left before <deadline>, capped at
+          # <max>; fails when none are left (`timeout 0` would mean no limit).
           # shellcheck disable=SC2317  # invoked from subshells below
+          budget() {
+            local l=$(( $1 - SECONDS ))
+            (( l > $2 )) && l=$2
+            (( l >= 1 )) || return 1
+            echo "$l"
+          }
+          # ps_json <seconds> <stack>: `compose ps -a` as NDJSON, bounded.
+          # compose_p is a shell function, so `timeout` runs it in a child bash
+          # (RUNNER_TEMP and LIVE_REPO_PATH are in the environment).
+          # shellcheck disable=SC2317
+          ps_json() {
+            # shellcheck disable=SC2016  # expanded by the child bash
+            timeout "$1" bash -c 'source "$RUNNER_TEMP/compose-project.sh" && compose_p "$1" ps -a --format json' _ "$2"
+          }
+          # shellcheck disable=SC2317
           tolerate_preexisting() {
-            local stack="$1" before="$2" after verdict exempt_ids readiness state deadline
-            after="$RUNNER_TEMP/ps-after-$stack.json"
-            compose_p "$stack" ps -a --format json > "$after" 2>/dev/null || return 1
+            local stack="$1" before="$2" deadline="$3"
+            local after="$RUNNER_TEMP/ps-after-$stack.json"
+            local hashes="$RUNNER_TEMP/hashes-$stack.txt" cfg="$RUNNER_TEMP/config-$stack.json"
+            local desired="$RUNNER_TEMP/desired-$stack.ndjson" actual="$RUNNER_TEMP/actual-$stack.ndjson"
+            local t verdict conv exempt_ids readiness svc hash ref img
+            local -a ids
+
+            # 1. Only containers that were already failing, with the same ID.
+            t=$(budget "$deadline" 30) || return 1
+            ps_json "$t" "$stack" > "$after" 2>/dev/null || return 1
             verdict=$("$PREEXISTING" classify --before "$before" --after "$after") || return 1
             [[ "$(jq -r '.verdict' <<<"$verdict")" == "preexisting" ]] || return 1
+
+            # 2. `up` applied this commit before it failed. Runs in the stack
+            #    dir (the caller's subshell cd'd there), through `op run` like
+            #    `up`, since the compose file may need its ${VARS}.
+            t=$(budget "$deadline" 60) || return 1
+            # shellcheck disable=SC2016  # expanded by the child bash
+            timeout "$t" op run --no-masking --env-file="$LIVE_REPO_PATH/compose.env" -- \
+              bash -c 'docker compose config --hash "*" > "$1" && docker compose config --format json > "$2"' \
+              _ "$hashes" "$cfg" || return 1
+            : > "$desired"
+            while read -r svc hash; do
+              [[ -n "$svc" ]] || continue
+              ref=$(jq -r --arg s "$svc" '.services[$s].image // ""' "$cfg") || return 1
+              img=""
+              if [[ -n "$ref" ]]; then
+                t=$(budget "$deadline" 30) || return 1
+                # A ref that won't resolve must never match a container.
+                img=$(timeout "$t" docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null) || img="unresolved"
+              fi
+              jq -cn --arg s "$svc" --arg h "$hash" --arg i "$img" \
+                '{service: $s, hash: $h, image: $i}' >> "$desired"
+            done < "$hashes"
+            mapfile -t ids < <(jq -r '.ID // empty' "$after")
+            (( ${#ids[@]} > 0 )) || return 1
+            t=$(budget "$deadline" 30) || return 1
+            timeout "$t" docker inspect --format \
+              '{"service":{{json (index .Config.Labels "com.docker.compose.service")}},"hash":{{json (index .Config.Labels "com.docker.compose.config-hash")}},"image":{{json .Image}}}' \
+              "${ids[@]}" > "$actual" 2>/dev/null || return 1
+            conv=$("$PREEXISTING" converged --desired "$desired" --actual "$actual") || return 1
+            if [[ "$(jq -r '.converged' <<<"$conv")" != "true" ]]; then
+              echo "::error::$stack: Compose did not finish applying this commit ($(jq -r '[("missing: " + (.missing | join(", "))), ("stale: " + (.stale | join(", "))), ("orphans: " + (.orphans | join(", ")))] | join("; ")' <<<"$conv")); not treating the failure as pre-existing"
+              return 1
+            fi
+
+            # 3. The rest of the stack becomes ready without the exempt ones.
             exempt_ids=$(jq -c '[.exempt[].id]' <<<"$verdict")
             echo "::warning::$stack: $(jq -r '[.exempt[].name] | join(", ")' <<<"$verdict") was already unhealthy before this deploy and was not recreated by it; checking the rest of the stack without it"
-            deadline=$(( SECONDS + COMPOSE_WAIT_TIMEOUT ))
+            readiness='{"pending":[]}'
             while :; do
-              compose_p "$stack" ps -a --format json > "$after" 2>/dev/null || return 1
+              if ! t=$(budget "$deadline" 30); then
+                echo "::error::$stack: not ready within its ${SERVICE_STARTUP_TIMEOUT}s budget: $(jq -r '.pending | join(", ")' <<<"$readiness")"
+                return 1
+              fi
+              ps_json "$t" "$stack" > "$after" 2>/dev/null || return 1
               readiness=$("$PREEXISTING" readiness --snapshot "$after" --exempt-ids "$exempt_ids") || return 1
-              state=$(jq -r '.state' <<<"$readiness")
-              case "$state" in
+              case "$(jq -r '.state' <<<"$readiness")" in
                 ready) break ;;
                 failed)
                   echo "::error::$stack: failing besides the pre-existing container(s): $(jq -r '.failing | join(", ")' <<<"$readiness")"
                   return 1
                   ;;
               esac
-              if (( SECONDS >= deadline )); then
-                echo "::error::$stack: not ready after ${COMPOSE_WAIT_TIMEOUT}s: $(jq -r '.pending | join(", ")' <<<"$readiness")"
-                return 1
-              fi
               sleep 5
             done
             jq -c --arg stack "$stack" '.exempt[] | . + {stack: $stack}' <<<"$verdict" >> "$PREEXISTING_LOG"
@@ -657,7 +725,9 @@ jobs:
               # Baseline for tolerate_preexisting. If it can't be taken the
               # file is empty and nothing can be exempted.
               before="$RUNNER_TEMP/ps-before-$stack.json"
-              compose_p "$stack" ps -a --format json > "$before" 2>/dev/null || : > "$before"
+              ps_json 30 "$stack" > "$before" 2>/dev/null || : > "$before"
+              # One deadline for `up` and tolerate_preexisting together.
+              deadline=$(( SECONDS + SERVICE_STARTUP_TIMEOUT ))
               timeout "$SERVICE_STARTUP_TIMEOUT" op run --no-masking --env-file="$LIVE_REPO_PATH/compose.env" -- \
                 docker compose up -d --build --quiet-pull --quiet-build \
                   --wait --wait-timeout "$COMPOSE_WAIT_TIMEOUT" --remove-orphans \
@@ -668,7 +738,7 @@ jobs:
               # 124/137: the external `timeout` killed Compose, possibly in the
               # middle of a recreate. Never exempt anything then.
               (( up_rc == 124 || up_rc == 137 )) && exit 1
-              tolerate_preexisting "$stack" "$before" || exit 1
+              tolerate_preexisting "$stack" "$before" "$deadline" || exit 1
             )
             rc=$?
             echo "::endgroup::"
