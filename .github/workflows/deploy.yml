@@ -266,6 +266,7 @@ jobs:
       deployed_anything: ${{ steps.summary.outputs.deployed_anything }}
       existing_failed_stacks: ${{ steps.summary.outputs.existing_failed_stacks }}
       new_failed_stacks: ${{ steps.summary.outputs.new_failed_stacks }}
+      preexisting_unhealthy: ${{ steps.summary.outputs.preexisting_unhealthy }}
     env:
       LIVE_REPO_PATH: ${{ inputs.live-repo-path }}
       TARGET_REF: ${{ inputs.target-ref }}
@@ -343,10 +344,17 @@ jobs:
           path: .compose-workflow
 
       # compose_p for every compose ps/logs/down below that runs without `op run`
-      # (scripts/deployment/lib/compose-project.sh).
+      # (scripts/deployment/lib/compose-project.sh). preexisting-unhealthy.sh
+      # (with the lib/common.sh it sources) goes to $RUNNER_TEMP too: the
+      # .compose-workflow re-fetch after the target checkout only happens when
+      # shared-networks is set.
       - name: Install compose project helper
         if: steps.skip-gate.outputs.skipped == 'false'
-        run: install -m 0644 .compose-workflow/scripts/deployment/lib/compose-project.sh "$RUNNER_TEMP/compose-project.sh"
+        run: |
+          set -euo pipefail
+          install -m 0644 .compose-workflow/scripts/deployment/lib/compose-project.sh "$RUNNER_TEMP/compose-project.sh"
+          install -D -m 0755 .compose-workflow/scripts/deployment/preexisting-unhealthy.sh "$RUNNER_TEMP/preexisting/preexisting-unhealthy.sh"
+          install -D -m 0644 .compose-workflow/scripts/deployment/lib/common.sh "$RUNNER_TEMP/preexisting/lib/common.sh"
 
       - name: Teardown removed stacks (uses pre-reset compose files)
         if: |
@@ -585,6 +593,53 @@ jobs:
             echo "::endgroup::"
           }
 
+          # `up --wait` gates on EVERY service in the project and stops at the
+          # first unhealthy one, so a sidecar that broke hours earlier (e.g.
+          # after a dockerd restart) and that this commit never touched fails
+          # the stack exactly like a bad bump would; rolling the commit back
+          # cannot fix it. tolerate_preexisting <stack> <baseline-file> lets
+          # the stack pass only when every failing container kept its pre-`up`
+          # container ID and was already failing in the baseline (see
+          # scripts/deployment/preexisting-unhealthy.sh), and then everything
+          # else in the stack becomes ready on its own: Compose stopped
+          # waiting at the first failure, so the rest is polled here rather
+          # than with a second `up`, which would re-run finished one-shots.
+          # Each exempted container is appended to $PREEXISTING_LOG for the
+          # health-check job and the notification.
+          PREEXISTING="$RUNNER_TEMP/preexisting/preexisting-unhealthy.sh"
+          PREEXISTING_LOG="$RUNNER_TEMP/preexisting-unhealthy.ndjson"
+          : > "$PREEXISTING_LOG"
+          # shellcheck disable=SC2317  # invoked from subshells below
+          tolerate_preexisting() {
+            local stack="$1" before="$2" after verdict exempt_ids readiness state deadline
+            after="$RUNNER_TEMP/ps-after-$stack.json"
+            compose_p "$stack" ps -a --format json > "$after" 2>/dev/null || return 1
+            verdict=$("$PREEXISTING" classify --before "$before" --after "$after") || return 1
+            [[ "$(jq -r '.verdict' <<<"$verdict")" == "preexisting" ]] || return 1
+            exempt_ids=$(jq -c '[.exempt[].id]' <<<"$verdict")
+            echo "::warning::$stack: $(jq -r '[.exempt[].name] | join(", ")' <<<"$verdict") was already unhealthy before this deploy and was not recreated by it; checking the rest of the stack without it"
+            deadline=$(( SECONDS + COMPOSE_WAIT_TIMEOUT ))
+            while :; do
+              compose_p "$stack" ps -a --format json > "$after" 2>/dev/null || return 1
+              readiness=$("$PREEXISTING" readiness --snapshot "$after" --exempt-ids "$exempt_ids") || return 1
+              state=$(jq -r '.state' <<<"$readiness")
+              case "$state" in
+                ready) break ;;
+                failed)
+                  echo "::error::$stack: failing besides the pre-existing container(s): $(jq -r '.failing | join(", ")' <<<"$readiness")"
+                  return 1
+                  ;;
+              esac
+              if (( SECONDS >= deadline )); then
+                echo "::error::$stack: not ready after ${COMPOSE_WAIT_TIMEOUT}s: $(jq -r '.pending | join(", ")' <<<"$readiness")"
+                return 1
+              fi
+              sleep 5
+            done
+            jq -c --arg stack "$stack" '.exempt[] | . + {stack: $stack}' <<<"$verdict" >> "$PREEXISTING_LOG"
+            echo "⚠️  $stack: deployed; pre-existing unhealthy container(s) left as they were"
+          }
+
           failed=()
           succeeded=0
           for stack in $(echo "$EXISTING_STACKS" | jq -r '.[]'); do
@@ -599,13 +654,21 @@ jobs:
               # A pull failure is a registry problem, not a stack health
               # problem: fail the stack without dumping container diagnostics.
               compose_pull_retry "$LIVE_REPO_PATH/compose.env" || exit 1
-              if ! timeout "$SERVICE_STARTUP_TIMEOUT" op run --no-masking --env-file="$LIVE_REPO_PATH/compose.env" -- \
-                  docker compose up -d --build --quiet-pull --quiet-build \
-                    --wait --wait-timeout "$COMPOSE_WAIT_TIMEOUT" --remove-orphans \
-                    ${RECREATE_FLAG:+"$RECREATE_FLAG"}; then
-                dump_failed_stack "$stack"
-                exit 1
-              fi
+              # Baseline for tolerate_preexisting. If it can't be taken the
+              # file is empty and nothing can be exempted.
+              before="$RUNNER_TEMP/ps-before-$stack.json"
+              compose_p "$stack" ps -a --format json > "$before" 2>/dev/null || : > "$before"
+              timeout "$SERVICE_STARTUP_TIMEOUT" op run --no-masking --env-file="$LIVE_REPO_PATH/compose.env" -- \
+                docker compose up -d --build --quiet-pull --quiet-build \
+                  --wait --wait-timeout "$COMPOSE_WAIT_TIMEOUT" --remove-orphans \
+                  ${RECREATE_FLAG:+"$RECREATE_FLAG"}
+              up_rc=$?
+              (( up_rc == 0 )) && exit 0
+              dump_failed_stack "$stack"
+              # 124/137: the external `timeout` killed Compose, possibly in the
+              # middle of a recreate. Never exempt anything then.
+              (( up_rc == 124 || up_rc == 137 )) && exit 1
+              tolerate_preexisting "$stack" "$before" || exit 1
             )
             rc=$?
             echo "::endgroup::"
@@ -628,6 +691,15 @@ jobs:
             echo "failed_stacks=[]" >> "$GITHUB_OUTPUT"
           fi
           echo "succeeded=$succeeded" >> "$GITHUB_OUTPUT"
+          # [{stack,service,name,id}] of containers let through as pre-existing.
+          preexisting=$(jq -cs '.' "$PREEXISTING_LOG" 2>/dev/null || echo '[]')
+          echo "preexisting_unhealthy=$preexisting" >> "$GITHUB_OUTPUT"
+          if [[ "$preexisting" != "[]" ]]; then
+            {
+              echo "## ⚠️ Unhealthy before this deploy (left as they were)"
+              jq -r '.[] | "- `\(.stack)/\(.service)` (container `\(.name)`, \(.id)): not recreated by this deploy"' <<<"$preexisting"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           [[ ${#failed[@]} -eq 0 ]]
 
       - name: Cleanup failed existing stacks on failure
@@ -769,6 +841,7 @@ jobs:
           NEW_FAILED: ${{ steps.deploy-new.outputs.failed_stacks }}
           EXISTING_SUCCEEDED: ${{ steps.deploy-existing.outputs.succeeded }}
           NEW_SUCCEEDED: ${{ steps.deploy-new.outputs.succeeded }}
+          PREEXISTING_UNHEALTHY: ${{ steps.deploy-existing.outputs.preexisting_unhealthy }}
         run: |
           set -euo pipefail
           # deployed_anything: at least one stack was deployed successfully.
@@ -781,6 +854,7 @@ jobs:
             echo "deployed_anything=$deployed_anything"
             echo "existing_failed_stacks=${EXISTING_FAILED:-[]}"
             echo "new_failed_stacks=${NEW_FAILED:-[]}"
+            echo "preexisting_unhealthy=${PREEXISTING_UNHEALTHY:-[]}"
           } >> "$GITHUB_OUTPUT"
 
   health-check:
@@ -798,6 +872,7 @@ jobs:
       LIVE_REPO_PATH: ${{ inputs.live-repo-path }}
       CRITICAL_STACKS: ${{ inputs.auto-detect-critical && needs.prepare.outputs.critical_stacks || inputs.critical-services }}
       FAILED_LOG_LINES: ${{ inputs.failed-container-log-lines }}
+      PREEXISTING_UNHEALTHY: ${{ needs.deploy.outputs.preexisting_unhealthy || '[]' }}
       OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
     steps:
       # Scripts pinned to this workflow's commit, as in the other jobs.
@@ -819,6 +894,13 @@ jobs:
           # shellcheck source=/dev/null
           source "$RUNNER_TEMP/compose-project.sh"
           CRITICAL_STACKS="${CRITICAL_STACKS:-[]}"
+          # Containers the deploy job let through as unhealthy before it ran
+          # and not recreated by it: skipped here by container ID, so the same
+          # service is checked again as soon as it gets a new container.
+          if ! EXEMPT_IDS=$(jq -c '[.[].id | select(type == "string")]' <<<"${PREEXISTING_UNHEALTHY:-[]}" 2>/dev/null); then
+            echo "::warning::unreadable preexisting_unhealthy output; exempting nothing"
+            EXEMPT_IDS='[]'
+          fi
 
           # Mirror of dump_failed_stack used in the deploy job — kept inline
           # since steps don't share function scope and these jobs don't check
@@ -874,12 +956,18 @@ jobs:
             # Unhealthy if: explicit "unhealthy", non-running with no healthcheck (and not a clean one-shot exit),
             # or exited with non-zero code. Exited+0 is a one-shot success (e.g. alembic migrations gated via
             # service_completed_successfully) and must not fail the gate.
-            unhealthy=$(echo "$services" | jq -r '
-              [.[] | select(
+            # Containers in EXEMPT_IDS are skipped (see above).
+            unhealthy=$(echo "$services" | jq -r --argjson exempt "$EXEMPT_IDS" '
+              [.[] | select((.ID as $id | $exempt | index($id)) | not) | select(
                 .Health == "unhealthy"
                 or (.Health == "" and .State != "running" and .State != "exited")
                 or (.State == "exited" and (.ExitCode // 0) != 0)
               )] | length')
+            skipped=$(echo "$services" | jq -r --argjson exempt "$EXEMPT_IDS" \
+              '[.[] | select(.ID as $id | $exempt | index($id)) | .Name] | join(", ")')
+            if [[ -n "$skipped" ]]; then
+              echo "::warning::Critical stack $stack: skipping $skipped (unhealthy before this deploy, not recreated by it)"
+            fi
             if [[ "$unhealthy" -gt 0 ]]; then
               failed+=("$stack")
               echo "::error::Critical stack $stack has $unhealthy unhealthy services"
@@ -1332,6 +1420,7 @@ jobs:
           FORCE_RECREATE: ${{ inputs.force-recreate }}
           ROLLBACK_MODE: ${{ needs.rollback.outputs.mode }}
           ROLLBACK_CULPRITS: ${{ needs.rollback.outputs.culprits }}
+          PREEXISTING_UNHEALTHY: ${{ needs.deploy.outputs.preexisting_unhealthy }}
         run: |
           set -euo pipefail
 
@@ -1473,6 +1562,24 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+          # Containers the deploy let through because they were unhealthy
+          # before it ran and it did not recreate them: the deploy is green,
+          # but they still need a look. Same separator rule as above.
+          preexisting_line=""
+          preexisting_names=$(jq -r '[.[] | "\(.stack)/\(.service)"] | join(", ")' <<<"${PREEXISTING_UNHEALTHY:-[]}" 2>/dev/null || echo "")
+          if [[ -n "$preexisting_names" ]]; then
+            if [[ -n "$removed_line" || -n "$disabled_line" ]]; then
+              preexisting_line=$'\n'"⚠️ **Unhealthy before deploy (left as-is):** $preexisting_names"
+            else
+              preexisting_line=$'\n\n'"⚠️ **Unhealthy before deploy (left as-is):** $preexisting_names"
+            fi
+          fi
+          {
+            echo "preexisting_line<<EOF"
+            echo "$preexisting_line"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Load Discord webhook and user ID
         id: op-load-discord
         uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
@@ -1490,7 +1597,7 @@ jobs:
           status: ${{ (steps.status.outputs.overall == 'success' || steps.status.outputs.overall == 'no-changes') && 'success' || 'failure' }}
           title: "🚀 ${{ inputs.repo-name }} • ${{ steps.status.outputs.title_suffix }}"
           description: |
-            ${{ steps.status.outputs.description }}${{ steps.status.outputs.removed_line }}${{ steps.status.outputs.disabled_line }}
+            ${{ steps.status.outputs.description }}${{ steps.status.outputs.removed_line }}${{ steps.status.outputs.disabled_line }}${{ steps.status.outputs.preexisting_line }}
             ${{ steps.status.outputs.deployment_needed == 'true' && format('
             **🔄 Pipeline Status**
             {0}', steps.status.outputs.pipeline) || '' }}
