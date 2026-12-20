@@ -1,0 +1,32 @@
+name: zizmor
+
+# GitHub Actions security lint, the fleet convention (README, zizmor). Fails on
+# any finding at medium severity or above.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  zizmor:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout
+      actions: read # zizmor's online audits read workflow and action metadata
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # advanced-security: false prints findings to the log and fails the job
+      # instead of uploading SARIF to code scanning, which private repos lack.
+      # No `version:` on purpose: the Action installs zizmor from hash-locked
+      # lockfiles in its own tree (`latest` = support/locks/zizmor-latest.txt),
+      # so this digest pins the CLI exactly and its Renovate bump moves both.
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          min-severity: medium

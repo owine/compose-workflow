@@ -227,6 +227,10 @@ yamllint --strict .github/workflows/*.yml
 # Lint deployment scripts
 shellcheck scripts/deployment/*.sh scripts/linting/*.sh
 
+# GitHub Actions security lint (zizmor), as CI runs it. <version> = the first
+# line of CI's zizmor step log (owine/renovate-config README, zizmor)
+GH_TOKEN=$(gh auth token) uvx zizmor@<version> --min-severity medium .
+
 # Local testing utilities
 ./scripts/testing/test-workflow.sh
 ./scripts/testing/validate-compose.sh
@@ -244,7 +248,7 @@ shellcheck scripts/deployment/*.sh scripts/linting/*.sh
 
 - All secrets stored in 1Password (no plaintext in repos or workflow files)
 - `op run --env-file=…` resolves references at deploy time
-- `1password/load-secrets-action` for individual values (registry creds, Discord webhook)
+- `1password/load-secrets-action` for individual values (registry creds, Discord webhook); each call pins the op CLI it installs with a Renovate-tracked `version:` input
 - Multi-registry creds cached in the runner host's `~/.docker/config.json` via `docker/login-action` with `logout: false`
 
 ### Network model
@@ -271,7 +275,7 @@ For self-hosted runner setup or migration of a new host, see [the runbook](docs/
 
 ## Contributing
 
-1. Run `npx @kjanat/actionlint@1.17.1`, `yamllint --strict`, and `shellcheck` on changed files
+1. Run `npx @kjanat/actionlint@1.17.1`, `yamllint --strict`, `shellcheck`, and zizmor (see Testing and Development) on changed files. `zizmor.yml` runs it in CI per the fleet convention in owine/renovate-config's README
 2. Update CLAUDE.md and README.md when behavior changes
 3. For breaking changes (new required input on a reusable workflow), bump every caller's SHA pin in the same push session — Renovate eventually does this but with a window of broken deploys in between
 

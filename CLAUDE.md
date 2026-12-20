@@ -58,6 +58,11 @@ Three reusable workflows live in `.github/workflows/`:
 #### 3. Workflow Lint (`workflow-lint.yml`)
 - **Purpose**: yamllint + actionlint for the workflow files themselves
 
+#### 4. zizmor (`zizmor.yml`)
+- **Purpose**: GitHub Actions security lint for this repo's own workflows; fails on any finding at medium severity or above
+- A copy of the fleet's canonical workflow in owine/renovate-config (README, zizmor: GitHub Actions security lint), which also holds the ignore policy (inline `# zizmor: ignore[rule] <reason>` first). No `version:` input: the zizmor-action digest pins the CLI through its in-tree lockfiles, and the Action's Renovate bump moves both
+- Template expressions never go straight into `run:`; pass them through step `env:` and read them as shell variables
+
 ### Why this design
 
 A prior attempt (~2026-04-27) used `tailscale/github-action` to dial *into* hosts from GitHub-hosted runners and SSH from there. Sudo friction with the Tailscale action and SSH-key juggling led to the rewrite: put the runner *on* the host as a `deploy` user (member of `docker` and the admin's group, via `safe.directory` for the admin-owned `/opt/compose` tree). Eliminates the entire SSH-key/Tailscale/sudo-rule class of issues, and removes all network round trips during a deploy except registry pulls and 1P calls.
@@ -220,6 +225,10 @@ yamllint --strict .github/workflows/*.yml
 # Lint deployment scripts
 shellcheck scripts/deployment/*.sh scripts/linting/*.sh
 
+# GitHub Actions security lint (zizmor), as CI runs it. <version> = the first
+# line of CI's zizmor step log (owine/renovate-config README, zizmor)
+GH_TOKEN=$(gh auth token) uvx zizmor@<version> --min-severity medium .
+
 # Test workflows locally
 ./scripts/testing/test-workflow.sh
 ./scripts/testing/validate-compose.sh
@@ -264,6 +273,7 @@ docker compose -f stack/compose.yaml config
 - GitGuardian GitHub App (PR checks) + GitHub push protection catch accidental secret commits
 - 1Password service account token provides CI/CD access
 - Secrets resolve at runtime via `op run --env-file=…` and `1password/load-secrets-action`
+- Every `1password/load-secrets-action` call pins the op CLI it installs: `version: "X.Y.Z"  # renovate: datasource=docker depName=1password/op`. Renovate's github-actions manager doesn't read that input, so a trailing-annotation customManager in `.github/renovate.json` tracks it (copied from owine/renovate-config). Keep the trailing-comment form on any new call. The action skips installing when `op` is already on PATH, so on the self-hosted deploy runners the host's `op` is what runs
 - Multi-registry credentials (ghcr/dockerhub/gitlab/gitlab-zenterprise) cached in the runner host's `~/.docker/config.json` via `docker/login-action` with `logout: false`
 
 ### Network model
@@ -282,7 +292,7 @@ docker compose -f stack/compose.yaml config
 
 ### Updating Workflows
 
-1. Run `npx @kjanat/actionlint@1.17.1` and `yamllint --strict` on the modified workflow file
+1. Run `npx @kjanat/actionlint@1.17.1`, `yamllint --strict` and zizmor (see Development Commands) on the modified workflow file
 2. For bash logic changes, run `shellcheck` on the affected script
 3. For deploy.yml changes, callers will pick up the new SHA via Renovate auto-bumps. Breaking changes (new required input) need a coordinated push: bump every caller's pin in the same minute to avoid a window of broken deploys
 4. Update CLAUDE.md and README.md when behavior changes
@@ -308,7 +318,8 @@ Follow `docs/superpowers/runbooks/adding-a-new-host.md` (the generic step-by-ste
 │   └── workflows/
 │       ├── compose-lint.yml      # reusable lint workflow
 │       ├── deploy.yml      # reusable deploy workflow (self-hosted)
-│       └── workflow-lint.yml     # reusable workflow-file lint
+│       ├── workflow-lint.yml     # reusable workflow-file lint
+│       └── zizmor.yml            # GitHub Actions security lint (fleet convention)
 ├── scripts/
 │   ├── linting/
 │   │   ├── lib/
