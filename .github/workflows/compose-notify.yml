@@ -53,6 +53,7 @@ jobs:
         uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
         with:
           unset-previous: true
+          version: "2.44.0"  # renovate: datasource=docker depName=1password/op
         env:
           DISCORD_WEBHOOK: ${{ inputs.webhook-url }}
           DISCORD_USER_ID: ${{ inputs.discord-user-id != '' && inputs.discord-user-id || 'SKIP' }}
@@ -116,3 +117,4 @@ jobs:
         uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
         with:
           unset-previous: true
+          version: "2.44.0"  # renovate: datasource=docker depName=1password/op

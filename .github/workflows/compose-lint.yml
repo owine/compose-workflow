@@ -83,12 +83,16 @@ jobs:
           path: .compose-workflow
 
       - name: Display version information
+        env:
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          TARGET_REPOSITORY: ${{ inputs.target-repository }}
+          TARGET_REF: ${{ inputs.target-ref }}
         run: |
           echo "📋 Workflow Version Information"
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          echo "Reusable workflow: ${{ github.workflow_ref }}"
-          echo "Target repository: ${{ inputs.target-repository }}"
-          echo "Target ref: ${{ inputs.target-ref }}"
+          echo "Reusable workflow: $WORKFLOW_REF"
+          echo "Target repository: $TARGET_REPOSITORY"
+          echo "Target ref: $TARGET_REF"
           echo "Runner: ${{ runner.os }} ${{ runner.arch }}"
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
@@ -107,6 +111,7 @@ jobs:
         uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
         with:
           unset-previous: true
+          version: "2.44.0"  # renovate: datasource=docker depName=1password/op
         env:
           GHCR_USERNAME: op://Docker/ghcr-pat/username
           GHCR_TOKEN: op://Docker/ghcr-pat/pat

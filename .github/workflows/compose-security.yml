@@ -58,13 +58,18 @@ jobs:
           ref: ${{ inputs.target-ref }}
 
       - name: Display version information
+        env:
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          TARGET_REPOSITORY: ${{ inputs.target-repository }}
+          TARGET_REF: ${{ inputs.target-ref }}
+          EVENT_NAME: ${{ inputs.event-name }}
         run: |
           echo "📋 Workflow Version Information"
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          echo "Reusable workflow: ${{ github.workflow_ref }}"
-          echo "Target repository: ${{ inputs.target-repository }}"
-          echo "Target ref: ${{ inputs.target-ref }}"
-          echo "Event: ${{ inputs.event-name }}"
+          echo "Reusable workflow: $WORKFLOW_REF"
+          echo "Target repository: $TARGET_REPOSITORY"
+          echo "Target ref: $TARGET_REF"
+          echo "Event: $EVENT_NAME"
           echo "Runner: ${{ runner.os }} ${{ runner.arch }}"
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
