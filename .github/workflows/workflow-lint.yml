@@ -131,3 +131,50 @@ jobs:
             exit 1
           fi
           echo "✅ All workflow lint checks passed"
+
+  # Unit tests for scripts/deployment and scripts/linting. Runs every
+  # scripts/testing/test-*.sh, so a new test script is picked up without
+  # touching this file; the manual helpers (simulate-workflow.sh,
+  # validate-compose.sh) are named outside that pattern on purpose. The tests
+  # stub docker/yamllint on PATH, so slim's missing Docker daemon is fine; they
+  # need jq, git and node/npx (test-validate-renovate.sh runs the real
+  # renovate-config-validator against fixtures), all present on slim. Every
+  # script runs even after a failure, then the job fails if any did.
+  test:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run script unit tests
+        run: |
+          set -uo pipefail
+          for tool in jq git npx; do
+            command -v "$tool" >/dev/null || { echo "::error::$tool not found on the runner"; exit 1; }
+          done
+
+          failed=()
+          for t in scripts/testing/test-*.sh; do
+            echo "::group::$t"
+            if bash "$t"; then
+              echo "::endgroup::"
+            else
+              echo "::endgroup::"
+              echo "::error file=$t::$t failed"
+              failed+=("$t")
+            fi
+          done
+
+          if [[ ${#failed[@]} -gt 0 ]]; then
+            echo "❌ ${#failed[@]} test script(s) failed:"
+            printf '   • %s\n' "${failed[@]}"
+            echo ""
+            echo "🛠️  Run locally: for t in scripts/testing/test-*.sh; do bash \"\$t\" || exit 1; done"
+            exit 1
+          fi
+          echo "✅ All test scripts passed"
