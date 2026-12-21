@@ -200,7 +200,6 @@ Used by `compose-lint.yml`:
 - **`lib/env-helpers.sh`** — `create_temp_env()` generates temporary .env files with placeholders, eliminating env warnings during compose validation
 - **`lib/common.sh`** — colored logging, `validate_stack_name`, GitHub Actions output helpers
 - **`validate-stack.sh`** — parallel YAML lint + `docker compose config` per stack
-- **`lint-summary.sh`** — aggregates actionlint and stack-validation results into a final status report
 
 ### `scripts/deployment/`
 
@@ -331,8 +330,7 @@ Follow `docs/superpowers/runbooks/adding-a-new-host.md` (the generic step-by-ste
 │   │   ├── lib/
 │   │   │   ├── env-helpers.sh    # temp .env generation
 │   │   │   └── common.sh         # logging + helpers
-│   │   ├── validate-stack.sh
-│   │   └── lint-summary.sh
+│   │   └── validate-stack.sh
 │   ├── deployment/
 │   │   ├── lib/
 │   │   │   ├── common.sh         # logging + validation
