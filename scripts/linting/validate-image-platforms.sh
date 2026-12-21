@@ -115,7 +115,9 @@ if [[ ${#IMAGES[@]} -eq 0 ]]; then
   # only `build:` ones. If it declares services yet resolved no image refs, the
   # output is not the shape this script expects - fail loudly instead of
   # claiming a pass over an empty set.
-  if docker compose --env-file "$TEMP_ENV" -f "$COMPOSE_FILE" config --services 2>/dev/null | grep -q .; then
+  # Here-string, not a pipe: under pipefail `cmd | grep -q` can SIGPIPE cmd
+  # once grep matches and exits, failing the test on a match (SC2337).
+  if grep -q . <<<"$(docker compose --env-file "$TEMP_ENV" -f "$COMPOSE_FILE" config --services 2>/dev/null)"; then
     log_error "✗ $COMPOSE_FILE declares services but resolved 0 image refs."
     log_error "  'config --images' returned nothing parseable - check whether the"
     log_error "  Compose output format changed. Refusing to pass an unverified stack."
