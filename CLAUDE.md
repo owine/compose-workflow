@@ -56,7 +56,7 @@ Three reusable workflows live in `.github/workflows/`:
     external `timeout` SIGKILLs it mid-recreate
 
 #### 3. Workflow Lint (`workflow-lint.yml`)
-- **Purpose**: yamllint + actionlint for the workflow files themselves
+- **Purpose**: yamllint + actionlint for the workflow files themselves, shellcheck for `scripts/`, plus a `test` job that runs every `scripts/testing/test-*.sh` (new test scripts are picked up by the pattern; manual helpers must not be named `test-*`)
 
 #### 4. zizmor (`zizmor.yml`)
 - **Purpose**: GitHub Actions security lint for this repo's own workflows; fails on any finding at medium severity or above
@@ -229,8 +229,14 @@ shellcheck scripts/deployment/*.sh scripts/linting/*.sh
 # line of CI's zizmor step log (owine/renovate-config README, zizmor)
 GH_TOKEN=$(gh auth token) uvx zizmor@<version> --min-severity medium .
 
-# Test workflows locally
-./scripts/testing/test-workflow.sh
+# Unit tests for scripts/deployment + scripts/linting (CI: workflow-lint.yml's
+# `test` job runs every scripts/testing/test-*.sh). No Docker needed: each test
+# stubs docker/yamllint/npx on PATH; test-validate-renovate.sh's fixture half
+# runs the real validator via npx (SKIP_RENOVATE_VALIDATOR=1 skips it offline)
+for t in scripts/testing/test-*.sh; do bash "$t" || exit 1; done
+
+# Manual helpers (not part of the test loop)
+./scripts/testing/simulate-workflow.sh
 ./scripts/testing/validate-compose.sh
 ```
 
@@ -337,10 +343,8 @@ Follow `docs/superpowers/runbooks/adding-a-new-host.md` (the generic step-by-ste
 │   │   ├── preexisting-unhealthy.sh
 │   │   └── build-pr-comment.sh
 │   └── testing/
-│       ├── test-detect-critical-stacks.sh
-│       ├── test-compose-project.sh
-│       ├── test-preexisting-unhealthy.sh
-│       ├── test-workflow.sh
+│       ├── test-*.sh             # unit tests, one or more per script; CI-gated
+│       ├── simulate-workflow.sh  # manual helper
 │       ├── validate-compose.sh
 │       └── README.md
 ├── docs/

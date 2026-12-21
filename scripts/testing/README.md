@@ -1,23 +1,48 @@
 # Local Testing Scripts
 
-This directory contains scripts for local testing and validation of Docker Compose workflows.
+This directory holds the unit tests for `scripts/deployment` and
+`scripts/linting`, plus two manual helpers.
 
-## Scripts
+## Unit tests (`test-*.sh`)
 
-### `test-workflow.sh`
+Every `test-*.sh` here is a self-contained test script, and
+`workflow-lint.yml`'s `test` job runs all of them on every PR and push to main.
+Run them locally the same way:
 
-Main testing script that simulates GitHub Actions workflows locally.
+```bash
+for t in scripts/testing/test-*.sh; do bash "$t" || exit 1; done
+```
+
+Conventions (see `test-classify-rollback-scope.sh`): `expect_case`-style
+helpers with `PASS`/`FAIL` counters and a non-zero exit on any failure, a
+`mktemp -d` scratch dir removed by `trap`, `GITHUB_OUTPUT` pointed at a temp
+file, and stub `docker` / `yamllint` / `npx` / `sleep` executables on `PATH`, so
+no test needs Docker. The exception is the fixture half of
+`test-validate-renovate.sh`, which runs the real `renovate-config-validator`
+through `npx` (needs node and the npm registry; `SKIP_RENOVATE_VALIDATOR=1`
+skips it offline). Tests must pass on macOS's bash 3.2 as well as the runners'
+bash 5.
+
+Only name a file `test-*.sh` if it is a test: the CI job picks the pattern up
+automatically.
+
+## Manual helpers
+
+### `simulate-workflow.sh`
+
+Formerly `test-workflow.sh`; renamed so the `test-*.sh` pattern only matches
+unit tests. Testing script that simulates GitHub Actions workflows locally.
 
 **Usage:**
 ```bash
 # Test lint workflow with validation
-./test-workflow.sh --workflow lint --stacks '["dozzle", "portainer"]' --repo docker-test --dry-run
+./simulate-workflow.sh --workflow lint --stacks '["dozzle", "portainer"]' --repo docker-test --dry-run
 
 # Test deploy workflow (simulation)
-./test-workflow.sh --workflow deploy --stacks '["services"]' --repo docker-test --dry-run
+./simulate-workflow.sh --workflow deploy --stacks '["services"]' --repo docker-test --dry-run
 
 # Validate inputs with invalid data to test validation
-./test-workflow.sh --workflow lint --stacks '["invalid stack!"]' --repo test --dry-run
+./simulate-workflow.sh --workflow lint --stacks '["invalid stack!"]' --repo test --dry-run
 ```
 
 **Features:**
@@ -70,13 +95,13 @@ pip install yamllint
 
 ```bash
 # Test with valid inputs
-./test-workflow.sh --workflow lint --stacks '["dozzle", "portainer"]' --repo docker-test --dry-run
+./simulate-workflow.sh --workflow lint --stacks '["dozzle", "portainer"]' --repo docker-test --dry-run
 
 # Test with invalid stack name (should fail)
-./test-workflow.sh --workflow lint --stacks '["invalid stack!"]' --repo test --dry-run
+./simulate-workflow.sh --workflow lint --stacks '["invalid stack!"]' --repo test --dry-run
 
 # Test with invalid JSON (should fail)
-./test-workflow.sh --workflow lint --stacks 'invalid-json' --repo test --dry-run
+./simulate-workflow.sh --workflow lint --stacks 'invalid-json' --repo test --dry-run
 ```
 
 ### Validate Docker Compose Files
@@ -113,7 +138,7 @@ Add to your development workflow:
 ./scripts/testing/validate-compose.sh .
 
 # Test workflow inputs before pushing
-./scripts/testing/test-workflow.sh --workflow lint --stacks '["your", "stacks"]' --repo your-repo --dry-run
+./scripts/testing/simulate-workflow.sh --workflow lint --stacks '["your", "stacks"]' --repo your-repo --dry-run
 ```
 
 ### CI/CD Testing
@@ -124,7 +149,7 @@ Use these scripts in CI pipelines for additional validation:
 - name: Local validation
   run: |
     ./scripts/testing/validate-compose.sh .
-    ./scripts/testing/test-workflow.sh --workflow lint --stacks '${{ inputs.stacks }}' --repo test --dry-run
+    ./scripts/testing/simulate-workflow.sh --workflow lint --stacks '${{ inputs.stacks }}' --repo test --dry-run
 ```
 
 ## Troubleshooting
@@ -141,5 +166,5 @@ Use these scripts in CI pipelines for additional validation:
 Run scripts with `set -x` for detailed debugging:
 
 ```bash
-bash -x scripts/testing/test-workflow.sh --workflow lint --stacks '["test"]' --repo test --dry-run
+bash -x scripts/testing/simulate-workflow.sh --workflow lint --stacks '["test"]' --repo test --dry-run
 ```
