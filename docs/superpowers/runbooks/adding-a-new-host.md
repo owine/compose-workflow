@@ -77,7 +77,7 @@ Gotchas:
      --jq '{name,target,enforcement,conditions,rules,bypass_actors}' > /tmp/rs.json
    gh api -X POST repos/owine/<repo>/rulesets --input /tmp/rs.json
    ```
-   Requires the `lint / lint-summary` check (same name on every caller, since all
+   Requires the `lint / lint` check (same name on every caller, since all
    use `compose-lint.yml`), squash+rebase merge methods, linear history, admin bypass.
 
 ## Phase C — 1Password items (Docker vault)
