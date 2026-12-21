@@ -20,7 +20,8 @@ jobs:
   # ubuntu-slim: GitHub's 1-vCPU container runner (Ubuntu 24.04 image, no
   # Docker daemon, hard 15-min job kill). The label floats and Renovate
   # deliberately doesn't track it. Slim lacks yamllint and ships apt's older
-  # shellcheck, so the next step installs both at pinned versions.
+  # shellcheck, so the next step installs both at pinned versions; actionlint
+  # runs from npm because its Action needs Docker.
   lint:
     runs-on: ubuntu-slim
     timeout-minutes: 10
@@ -62,10 +63,16 @@ jobs:
         continue-on-error: true
         run: yamllint --strict --config-file .yamllint .
 
+      # npm package, not the kjanat/actionlint Action: the Action is a Docker
+      # container action and slim has no Docker daemon. Same tool and version
+      # (native linux-x64 binary); the `@kjanat/actionlint` customManager and
+      # the `actionlint` packageRule in .github/renovate.json keep it in step
+      # with the Action that compose-lint.yml still uses. Its shellcheck pass
+      # uses the shellcheck installed above.
       - name: Run actionlint
         id: actionlint
         continue-on-error: true
-        uses: kjanat/actionlint@220b76cfa568e00ed8b3c476898f849a722b88e2 # v1.17.1
+        run: npx --yes @kjanat/actionlint@1.17.1
 
       - name: Run shellcheck on deployment scripts
         id: shellcheck
