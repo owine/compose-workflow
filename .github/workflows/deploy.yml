@@ -1433,7 +1433,11 @@ jobs:
       - health-check
       - rollback
     if: always()
-    runs-on: ubuntu-26.04
+    # ubuntu-slim: GitHub's 1-vCPU container runner (Ubuntu 24.04 image, no
+    # Docker daemon, hard 15-min job kill). This job only uses gh, jq, bash,
+    # 1Password and the Discord webhook. The label floats and Renovate
+    # deliberately doesn't track it.
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read

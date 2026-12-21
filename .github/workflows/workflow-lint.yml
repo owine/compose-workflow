@@ -16,22 +16,63 @@ jobs:
   # checkout to run a single seconds-long command — runner startup dwarfed the
   # work. Each step uses continue-on-error so all three always run (no
   # fail-fast), then a final gate fails the job if any did.
+  #
+  # ubuntu-slim: GitHub's 1-vCPU container runner (Ubuntu 24.04 image, no
+  # Docker daemon, hard 15-min job kill). The label floats and Renovate
+  # deliberately doesn't track it. Slim lacks yamllint and ships apt's older
+  # shellcheck, so the next step installs both at pinned versions; actionlint
+  # runs from npm because its Action needs Docker.
   lint:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      # Versions match what ubuntu-26.04 shipped. Each pin carries a TRAILING
+      # `# renovate:` comment for the trailing-annotation customManager in
+      # .github/renovate.json. Keep them inline in this script as lowercase
+      # shell, NOT as `*_VERSION:` env keys: customManagers:githubActionsVersions
+      # reads a comment as the LEADING annotation of the next `*_VERSION:` line,
+      # so two stacked env pins would cross-wire (yamllint's comment on
+      # shellcheck's value).
+      - name: Install yamllint and shellcheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pipx install "yamllint==1.38.0"  # renovate: datasource=pypi depName=yamllint
+          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
+
+          sc_version="0.11.0"  # renovate: datasource=github-releases depName=koalaman/shellcheck
+          asset="shellcheck-v${sc_version}.linux.x86_64.tar.gz"
+          gh release download "v${sc_version}" --repo koalaman/shellcheck \
+            --pattern "$asset" --dir "$RUNNER_TEMP"
+          # Check the tarball against the sha256 GitHub records for the asset.
+          digest=$(gh api "repos/koalaman/shellcheck/releases/tags/v${sc_version}" \
+            --jq ".assets[] | select(.name == \"$asset\") | .digest")
+          [[ "$digest" == sha256:* ]] || { echo "::error::no digest for $asset"; exit 1; }
+          echo "${digest#sha256:}  $RUNNER_TEMP/$asset" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP" "shellcheck-v${sc_version}/shellcheck"
+          mv "$RUNNER_TEMP/shellcheck-v${sc_version}/shellcheck" "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Run yamllint
         id: yamllint
         continue-on-error: true
         run: yamllint --strict --config-file .yamllint .
 
+      # npm package, not the kjanat/actionlint Action: the Action is a Docker
+      # container action and slim has no Docker daemon. Same tool and version
+      # (native linux-x64 binary); the `@kjanat/actionlint` customManager and
+      # the `actionlint` packageRule in .github/renovate.json keep it in step
+      # with the Action that compose-lint.yml still uses. Its shellcheck pass
+      # uses the shellcheck installed above.
       - name: Run actionlint
         id: actionlint
         continue-on-error: true
-        uses: kjanat/actionlint@220b76cfa568e00ed8b3c476898f849a722b88e2 # v1.17.1
+        run: npx --yes @kjanat/actionlint@1.17.1
 
       - name: Run shellcheck on deployment scripts
         id: shellcheck
