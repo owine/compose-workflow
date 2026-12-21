@@ -115,8 +115,12 @@ echo "$STACKS_JSON" | jq -r '.[]' | while read -r stack; do
   else
     echo "   ❌ FAILED - YAML validation detected issues:"
     echo ""
+    # `|| true` is required: this re-run fails by definition, and under
+    # `set -e` + pipefail its non-zero status aborted the loop (and with it the
+    # whole script) at the first yamllint-failing stack, before the fix hint,
+    # the compose check, later stacks and the final summary.
     # shellcheck disable=SC2001  # sed is appropriate for multi-line prefix addition
-    yamllint --strict --config-file "$YAMLLINT_CONFIG" "./$stack/compose.yaml" 2>&1 | sed 's/^/      /' | sed 's|\.\/||g'
+    { yamllint --strict --config-file "$YAMLLINT_CONFIG" "./$stack/compose.yaml" 2>&1 || true; } | sed 's/^/      /' | sed 's|\.\/||g'
     echo ""
     echo "   🛠️  Fix locally: yamllint --strict --config-file $YAMLLINT_CONFIG $stack/compose.yaml"
     STACK_FAILED=true
