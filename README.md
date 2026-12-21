@@ -231,8 +231,14 @@ shellcheck scripts/deployment/*.sh scripts/linting/*.sh
 # line of CI's zizmor step log (owine/renovate-config README, zizmor)
 GH_TOKEN=$(gh auth token) uvx zizmor@<version> --min-severity medium .
 
-# Local testing utilities
-./scripts/testing/test-workflow.sh
+# Unit tests for scripts/deployment + scripts/linting (CI: workflow-lint.yml's
+# `test` job runs every scripts/testing/test-*.sh). No Docker needed: each test
+# stubs docker/yamllint/npx on PATH; test-validate-renovate.sh's fixture half
+# runs the real validator via npx (SKIP_RENOVATE_VALIDATOR=1 skips it offline)
+for t in scripts/testing/test-*.sh; do bash "$t" || exit 1; done
+
+# Manual helpers (not part of the test loop)
+./scripts/testing/simulate-workflow.sh
 ./scripts/testing/validate-compose.sh
 ```
 
