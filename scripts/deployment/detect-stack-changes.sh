@@ -342,7 +342,7 @@ DETECT_INPUT_EOF
   DEPLOYED_STACKS=$(echo "$detect_script" | run_local)
 
   echo "$input_stacks" | jq -r '.[]' | while read -r stack; do
-    if ! echo "$DEPLOYED_STACKS" | grep -q "^${stack}$"; then
+    if ! grep -q "^${stack}$" <<<"$DEPLOYED_STACKS"; then
       echo "$stack"
     fi
   done
@@ -399,7 +399,7 @@ REMOVED_STACKS=$(aggregate_stacks "$REMOVED_GITDIFF" "$REMOVED_TREE" "$REMOVED_D
 NEW_STACKS=$(aggregate_stacks "$NEW_GITDIFF" "$NEW_TREE" "$NEW_INPUT")
 
 EXISTING_STACKS=$(echo "$INPUT_STACKS" | jq -r '.[]' | while read -r stack; do
-  if ! echo "$NEW_STACKS" | grep -q "^${stack}$"; then
+  if ! grep -q "^${stack}$" <<<"$NEW_STACKS"; then
     echo "$stack"
   fi
 done)
