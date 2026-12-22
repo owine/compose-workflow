@@ -12,7 +12,7 @@ This repository contains **reusable GitHub Actions workflows** that provide cent
 
 ### Workflow Architecture
 
-Three reusable workflows live in `.github/workflows/`:
+Six workflows live in `.github/workflows/`. `compose-lint.yml`, `compose-security.yml`, `compose-notify.yml` and `deploy.yml` are reusable (callers use them through `workflow_call`); `workflow-lint.yml` and `zizmor.yml` check this repo itself.
 
 #### 1. Compose Lint Workflow (`compose-lint.yml`)
 - **Purpose**: Validates Docker Compose files
@@ -20,7 +20,7 @@ Three reusable workflows live in `.github/workflows/`:
   - YAML linting with yamllint
   - Docker Compose validation
   - Parallel execution of all validation tasks
-  - Discord notifications with detailed status
+  - Returns results that `compose-notify.yml` reports to Discord
 - **Runs on**: GitHub-hosted Ubuntu runners (no host access required for lint)
 - **Key inputs**:
   - `stacks` — JSON array of stack names to lint
@@ -29,7 +29,11 @@ Three reusable workflows live in `.github/workflows/`:
   - `target-repository`, `target-ref` — Checkout coordinates
   - `discord-user-id` — 1Password reference to Discord user ID for failure mentions
 
-#### 2. Deploy Workflow (`deploy.yml`)
+#### 2. Security and Notify Workflows (`compose-security.yml`, `compose-notify.yml`)
+- `compose-security.yml` runs the Trivy IaC config scan on the caller repo and outputs `trivy-result`
+- `compose-notify.yml` posts one Discord summary from the scan, actionlint and stack-lint results
+
+#### 3. Deploy Workflow (`deploy.yml`)
 - **Purpose**: Deploys to caller repo's host via a self-hosted runner that lives on the host itself
 - **Runs on**: `[self-hosted, <runner-label>]` (e.g. `[self-hosted, piwine]`)
 - **5 jobs** (consolidated 2026-04-30 from a prior 11-job structure — single-runner concurrency=1 means matrices serialize anyway):
@@ -45,6 +49,7 @@ Three reusable workflows live in `.github/workflows/`:
   - (`has-dockge` / `live-dockge-path` were removed after dockge was retired on every host, 2026-10; callers must not pass them)
   - `shared-networks` — space-separated cross-stack networks (e.g. `"proxy backup"` on piwine), created by `ensure-shared-networks.sh` in both `deploy` and `rollback` before any `up`; labelled `com.compose-workflow.shared=true` so `docker-prune` skips them
   - `force-deploy` — skip the "already at target SHA" gate
+  - `force-recreate` — pass `--force-recreate` to every `up` (implies `force-deploy`; rollback never force-recreates)
   - `auto-detect-critical` — read `com.compose.tier: infrastructure` labels (default: true)
   - `critical-services` — manual JSON array (when auto-detect is false)
   - `image-pull-timeout`, `service-startup-timeout` — bound long pulls/waits
@@ -55,10 +60,10 @@ Three reusable workflows live in `.github/workflows/`:
     `service-startup-timeout`, so Compose exits on its own terms before the
     external `timeout` SIGKILLs it mid-recreate
 
-#### 3. Workflow Lint (`workflow-lint.yml`)
+#### 4. Workflow Lint (`workflow-lint.yml`)
 - **Purpose**: yamllint + actionlint for the workflow files themselves, shellcheck for `scripts/`, plus a `test` job that runs every `scripts/testing/test-*.sh` (new test scripts are picked up by the pattern; manual helpers must not be named `test-*`)
 
-#### 4. zizmor (`zizmor.yml`)
+#### 5. zizmor (`zizmor.yml`)
 - **Purpose**: GitHub Actions security lint for this repo's own workflows; fails on any finding at medium severity or above
 - A copy of the fleet's canonical workflow in owine/renovate-config (README, zizmor: GitHub Actions security lint), which also holds the ignore policy (inline `# zizmor: ignore[rule] <reason>` first). No `version:` input: the zizmor-action digest pins the CLI through its in-tree lockfiles, and the Action's Renovate bump moves both
 - Template expressions never go straight into `run:`; pass them through step `env:` and read them as shell variables
@@ -200,6 +205,8 @@ Used by `compose-lint.yml`:
 - **`lib/env-helpers.sh`** — `create_temp_env()` generates temporary .env files with placeholders, eliminating env warnings during compose validation
 - **`lib/common.sh`** — colored logging, `validate_stack_name`, GitHub Actions output helpers
 - **`validate-stack.sh`** — parallel YAML lint + `docker compose config` per stack
+- **`validate-image-platforms.sh`** — checks that each digest-pinned image publishes a manifest for the target platforms
+- **`validate-renovate.sh`** — runs `renovate-config-validator` on a repo's Renovate config
 
 ### `scripts/deployment/`
 
@@ -209,6 +216,7 @@ Used by `deploy.yml`. The deploy/health/rollback logic is **inlined as workflow 
 - **`detect-stack-changes.sh`** — three-method detection (git diff, tree comparison, discovery analysis) for removed/existing/new stacks. Runs locally on the runner against the workspace checkout (which has full history + GitHub creds), then the workflow uses the classifications to drive teardown / sequential deploy. Cleanup of removed stacks happens in the workflow's `Teardown removed stacks` step, not in this script.
 - **`detect-critical-stacks.sh`** — scans for `com.compose.tier: infrastructure` labels, emits JSON array
 - **`build-pr-comment.sh`** — builds the deploy-status PR comment body (used by the notify job's PR-comment step)
+- **`classify-rollback-scope.sh`** — decides whether a failed deploy can be rolled back `per-stack` or needs `whole-tree`; anything uncertain is `whole-tree`. Covered by `scripts/testing/test-classify-rollback-scope.sh`
 - **`preexisting-unhealthy.sh`** — `classify` (before/after `compose ps` snapshots → `preexisting`|`fail`), `converged` (desired config hash + image ID per service vs. the containers' labels) and `readiness` (non-exempt containers → `ready`|`pending`|`failed`). Lets an existing stack pass when the only failing containers were already failing before `up` and kept their container ID. Installed to `$RUNNER_TEMP/preexisting/` with `lib/common.sh`, since `.compose-workflow` is only re-fetched after the target checkout when `shared-networks` is set. Doubt resolves to `fail`. Covered by `scripts/testing/test-preexisting-unhealthy.sh`
 - **`ensure-shared-networks.sh`** — idempotently creates the `shared-networks` bridge networks outside any Compose project. Run by `deploy` and `rollback` when that input is set, from their compose-workflow checkout (at `job.workflow_sha`); `deploy`'s own target checkout runs `git clean -ffdx`, so `deploy` checks compose-workflow out twice (once for the compose project helper, before the target checkout, and again for this script)
 
@@ -322,19 +330,24 @@ Follow `docs/superpowers/runbooks/adding-a-new-host.md` (the generic step-by-ste
 │   ├── actionlint.yaml           # self-hosted runner labels
 │   └── workflows/
 │       ├── compose-lint.yml      # reusable lint workflow
-│       ├── deploy.yml      # reusable deploy workflow (self-hosted)
-│       ├── workflow-lint.yml     # reusable workflow-file lint
+│       ├── compose-security.yml  # reusable Trivy IaC scan
+│       ├── compose-notify.yml    # reusable Discord summary
+│       ├── deploy.yml            # reusable deploy workflow (self-hosted)
+│       ├── workflow-lint.yml     # lint for this repo's workflow files
 │       └── zizmor.yml            # GitHub Actions security lint (fleet convention)
 ├── scripts/
 │   ├── linting/
 │   │   ├── lib/
 │   │   │   ├── env-helpers.sh    # temp .env generation
 │   │   │   └── common.sh         # logging + helpers
+│   │   ├── validate-image-platforms.sh
+│   │   ├── validate-renovate.sh
 │   │   └── validate-stack.sh
 │   ├── deployment/
 │   │   ├── lib/
 │   │   │   ├── common.sh         # logging + validation
 │   │   │   └── compose-project.sh # compose_p: no-env ps/logs/down by project label
+│   │   ├── classify-rollback-scope.sh
 │   │   ├── detect-stack-changes.sh
 │   │   ├── detect-critical-stacks.sh
 │   │   ├── ensure-shared-networks.sh
@@ -350,6 +363,8 @@ Follow `docs/superpowers/runbooks/adding-a-new-host.md` (the generic step-by-ste
 │       ├── plans/                # historical plan docs
 │       ├── specs/                # historical design docs
 │       └── runbooks/
+│           ├── adding-a-new-host.md
+│           ├── secret-and-stack-change-order-of-operations.md
 │           └── self-hosted-runner-migration.md
 ├── CLAUDE.md
 └── README.md
