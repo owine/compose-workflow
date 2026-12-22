@@ -36,7 +36,7 @@ Three reusable workflows live in `.github/workflows/`:
   1. **`prepare`** — discover stacks, capture previous SHA, classify removed/existing/new, detect critical stacks
   2. **`deploy`** — skip-gate, teardown removed, update tree from workspace (no `git fetch` from origin needed; runner has no GitHub creds), 1P configure, multi-registry login (ghcr/dockerhub/gitlab/gitlab-zenterprise), ensure shared networks (optional), existing stacks, new stacks, cleanup-on-failure, summary outputs
   3. **`health-check`** — validate critical stacks via inline `docker compose ps -a` parsing (no separate script). Skips one-shot exit-0 containers (e.g. migration sidecars gated via `service_completed_successfully`)
-  4. **`rollback`** — `git reset --hard <previous_sha>` + redeploy if `deploy` or `health-check` failed
+  4. **`rollback`** — if `deploy` or `health-check` failed, reverts only the failed stacks when every changed path is inside a stack directory; otherwise `git reset --hard <previous_sha>` + redeploy
   5. **`notify`** — Discord webhook with status, pipeline icon line, and PR comment posting (when invoked from a PR-triggering chain)
 - **Key inputs**:
   - `runner-label` — e.g. `piwine`, `piwine-office`. Combined with implicit `self-hosted`
@@ -267,7 +267,7 @@ docker compose -f stack/compose.yaml config
 - **Sequential existing-then-new** — new stacks only deploy if existing stacks succeeded
 - **No-env compose calls** — `ps`/`logs`/`down` run without `op run`, so they go through `compose_p` from `scripts/deployment/lib/compose-project.sh` (each of `deploy`, `health-check`, `rollback` checks out compose-workflow at `job.workflow_sha` and copies it to `$RUNNER_TEMP/compose-project.sh`). It resolves the stack's Compose project(s) from the containers' `com.docker.compose.project.working_dir` label (all distinct matches) and runs `docker compose -p <project>` from `/` for each, so the stack's compose file — whose syntax may need `${VARS}` — is never parsed. With no containers under the stack dir it falls back to the normalised stack name only if every container of that project came from a dir also named `<stack>` (a stale label from an older checkout; `::warning::`); a same-named project from any other dir is left alone (`::warning::`). Covered by `scripts/testing/test-compose-project.sh`
 - **Failure diagnostics** — on stack failure or health failure, dumps `docker compose ps -a`, `docker inspect` of `.State.Health.Log` (probe history with exit codes + stdout), and `docker compose logs --tail N` scoped to the failing service
-- **Automatic rollback** — `git reset --hard <previous_sha>` + redeploy if deploy or health-check failed
+- **Automatic rollback** — if deploy or health-check failed, reverts only the failed stacks when every changed path is inside a stack directory (`classify-rollback-scope.sh`); otherwise `git reset --hard <previous_sha>` + redeploy
 - **Discord notifications** — pipeline-status icon line, removed-stacks list, commit link, user mention on failure
 
 ## Security Integration
