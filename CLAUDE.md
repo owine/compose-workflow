@@ -424,9 +424,3 @@ Containers listed in the deploy job's `preexisting_unhealthy` output (unhealthy 
 ### Discord notification has wrong color/title
 
 The notify job normalizes `health-check.outputs.status` (`healthy`/`failed`) to `success`/`failure` for the embed. If you see a green deploy showing as red in Discord, check that the case-statement at the top of `compose status` step is intact — copy/paste of the workflow into a per-repo file is the most common cause of breakage.
-
-# important-instruction-reminders
-Do what has been asked; nothing more, nothing less.
-NEVER create files unless they're absolutely necessary for achieving your goal.
-ALWAYS prefer editing an existing file to creating a new one.
-NEVER proactively create documentation files (*.md) or README files. Only create documentation files if explicitly requested by the User.
