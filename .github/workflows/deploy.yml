@@ -267,6 +267,7 @@ jobs:
       existing_failed_stacks: ${{ steps.summary.outputs.existing_failed_stacks }}
       new_failed_stacks: ${{ steps.summary.outputs.new_failed_stacks }}
       preexisting_unhealthy: ${{ steps.summary.outputs.preexisting_unhealthy }}
+      held_stacks: ${{ steps.holds.outputs.held_stacks }}
     env:
       LIVE_REPO_PATH: ${{ inputs.live-repo-path }}
       TARGET_REF: ${{ inputs.target-ref }}
@@ -347,7 +348,7 @@ jobs:
       # (scripts/deployment/lib/compose-project.sh). preexisting-unhealthy.sh
       # (with the lib/common.sh it sources) goes to $RUNNER_TEMP too: the
       # .compose-workflow re-fetch after the target checkout only happens when
-      # shared-networks is set.
+      # shared-networks is set. holds.sh is copied out for the same reason.
       - name: Install compose project helper
         if: steps.skip-gate.outputs.skipped == 'false'
         run: |
@@ -355,6 +356,8 @@ jobs:
           install -m 0644 .compose-workflow/scripts/deployment/lib/compose-project.sh "$RUNNER_TEMP/compose-project.sh"
           install -D -m 0755 .compose-workflow/scripts/deployment/preexisting-unhealthy.sh "$RUNNER_TEMP/preexisting/preexisting-unhealthy.sh"
           install -D -m 0644 .compose-workflow/scripts/deployment/lib/common.sh "$RUNNER_TEMP/preexisting/lib/common.sh"
+          install -D -m 0755 .compose-workflow/scripts/deployment/holds.sh "$RUNNER_TEMP/holds/holds.sh"
+          install -D -m 0644 .compose-workflow/scripts/deployment/lib/common.sh "$RUNNER_TEMP/holds/lib/common.sh"
 
       - name: Teardown removed stacks (uses pre-reset compose files)
         if: |
@@ -407,6 +410,18 @@ jobs:
           git -C "$LIVE_REPO_PATH" fetch "$GITHUB_WORKSPACE" "$TARGET_REF"
           git -C "$LIVE_REPO_PATH" reset --hard "$TARGET_REF"
           echo "✅ live tree now at $TARGET_REF"
+
+      # The reset just put back the bad version of any stack an earlier run
+      # rolled back. Return those to their last good version unless their files
+      # have changed since (scripts/deployment/holds.sh). A forced deploy
+      # retries them instead.
+      - name: Keep rolled-back stacks on their last good version
+        id: holds
+        if: steps.skip-gate.outputs.skipped == 'false'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/holds/holds.sh" apply --live "$LIVE_REPO_PATH" \
+            --target "$TARGET_REF" --force "$FORCE_DEPLOY"
 
       # The checkout above cleans the workspace; re-fetch the scripts, pinned
       # to this workflow's commit as in the prepare job.
@@ -556,6 +571,8 @@ jobs:
         if: |
           steps.skip-gate.outputs.skipped == 'false'
           && env.HAS_EXISTING == 'true'
+        env:
+          HELD_STACKS: ${{ steps.holds.outputs.held_stacks || '[]' }}
         run: |
           # Loop with set +e so one stack failure doesn't abort the loop
           # (matches the prior matrix's fail-fast: false). Per-stack timeout
@@ -722,7 +739,11 @@ jobs:
               cd "$LIVE_REPO_PATH/$stack"
               # A pull failure is a registry problem, not a stack health
               # problem: fail the stack without dumping container diagnostics.
-              compose_pull_retry "$LIVE_REPO_PATH/compose.env" || exit 1
+              # A held stack runs the locally kept previous image, as rollback
+              # does; its old digest may be gone from the registry.
+              if ! jq -e --arg s "$stack" 'any(.[]; .stack == $s)' <<<"$HELD_STACKS" >/dev/null; then
+                compose_pull_retry "$LIVE_REPO_PATH/compose.env" || exit 1
+              fi
               # Baseline for tolerate_preexisting. If it can't be taken the
               # file is empty and nothing can be exempted.
               before="$RUNNER_TEMP/ps-before-$stack.json"
@@ -1056,6 +1077,18 @@ jobs:
           echo "failed_stacks=[]" >> "$GITHUB_OUTPUT"
           echo "status=healthy" >> "$GITHUB_OUTPUT"
 
+      # Everything passed, so a stack that was released from its hold and
+      # deployed no longer needs it. continue-on-error: a failure here must
+      # not fail the job, which would roll back a healthy deploy.
+      - name: Clear holds of recovered stacks
+        continue-on-error: true
+        env:
+          HELD_STACKS: ${{ needs.deploy.outputs.held_stacks }}
+        run: |
+          set -euo pipefail
+          ./.compose-workflow/scripts/deployment/holds.sh settle --live "$LIVE_REPO_PATH" \
+            --held "$HELD_STACKS" --failed '[]'
+
   docker-prune:
     # Reclaims disk on the runner host after a clean deploy. Runs only after
     # deploy + health-check succeed and rollback was skipped, so manual
@@ -1101,7 +1134,11 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       culprits: ${{ steps.plan.outputs.culprits }}
+      held_stacks: ${{ steps.held.outputs.held_stacks }}
     env:
+      TARGET_REF: ${{ inputs.target-ref }}
+      HELD_STACKS: ${{ needs.deploy.outputs.held_stacks }}
+      HOLDS: ${{ github.workspace }}/.compose-workflow/scripts/deployment/holds.sh
       LIVE_REPO_PATH: ${{ inputs.live-repo-path }}
       PREVIOUS_SHA: ${{ needs.prepare.outputs.previous_sha }}
       OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -1304,24 +1341,27 @@ jobs:
               continue
             fi
 
-            echo "⏪ Reverting $stack to $PREVIOUS_SHA"
-            # Partial checkout: only this stack's directory moves back. HEAD
-            # stays at the target SHA and the tree is left dirty. That dirt is
-            # the record of the rollback and must survive for an operator to
-            # inspect, so there is deliberately no cleanup step here — the next
-            # deploy's `git reset --hard $TARGET_REF` clears it.
+            # PREVIOUS_SHA is the last deployed commit, which still contains
+            # the bad version if this stack was being held. last-good returns
+            # the hold's good commit in that case.
+            good=$("$HOLDS" last-good --live "$LIVE_REPO_PATH" --stack "$stack" --previous "$PREVIOUS_SHA") \
+              || good="$PREVIOUS_SHA"
+            echo "⏪ Reverting $stack to $good"
+            # Only this stack's directory moves back. HEAD stays at the target
+            # SHA and the tree is left dirty, so an operator can see what was
+            # rolled back. The next deploy's `git reset --hard $TARGET_REF`
+            # clears it, and the hold recorded below then restores it, until
+            # the stack's files change.
             #
-            # That guarantee depends on the deploy job's skip-gate treating a
-            # dirty tree as a reason to deploy. Without that branch a re-run at
-            # the same target-ref short-circuits on the HEAD==TARGET_REF test,
-            # the reset never runs, and the stack stays pinned here forever
-            # while the run reports success. Do not remove it.
+            # The deploy job's skip-gate treats a dirty tree as a reason to
+            # deploy, so a re-run at the same target-ref still brings the tree
+            # and the containers back in line. Do not remove that.
             #
-            # A stack absent at PREVIOUS_SHA makes this an unmatched pathspec,
-            # which exits non-zero and under `set -e` would abort the loop and
-            # strand every remaining culprit. Warn and move on instead.
-            if ! git -C "$LIVE_REPO_PATH" checkout "$PREVIOUS_SHA" -- "$stack/"; then
-              echo "::warning::cannot revert $stack to $PREVIOUS_SHA (not present at that SHA); skipping"
+            # A stack absent at $good makes restore exit non-zero, which under
+            # `set -e` would abort the loop and strand every remaining culprit.
+            # Warn and move on instead.
+            if ! "$HOLDS" restore --live "$LIVE_REPO_PATH" --stack "$stack" --good "$good"; then
+              echo "::warning::cannot revert $stack to $good (not present at that SHA?); skipping"
               continue
             fi
 
@@ -1344,13 +1384,24 @@ jobs:
             # image produces — hangs `--wait` until the job's timeout-minutes
             # cancels it, stranding every remaining culprit un-rolled-back with
             # no whole-tree fallback (a cancelled job takes no fallback path).
-            (cd "$LIVE_REPO_PATH/$stack" && \
+            #
+            # Hold the stack only once the old version is healthy again. One
+            # that can't go back (e.g. a database the new version migrated) is
+            # better off retrying the new version next time.
+            if (cd "$LIVE_REPO_PATH/$stack" && \
               timeout "$SERVICE_STARTUP_TIMEOUT" \
                 op run --no-masking --env-file="$LIVE_REPO_PATH/compose.env" -- \
                   docker compose up -d --quiet-pull \
-                    --wait --wait-timeout "$COMPOSE_WAIT_TIMEOUT" --remove-orphans) \
-              || echo "::warning::per-stack rollback up failed for $stack; recover manually with: cd \"$LIVE_REPO_PATH/$stack\" && op run --no-masking --env-file=\"$LIVE_REPO_PATH/compose.env\" -- docker compose up -d --wait"
+                    --wait --wait-timeout "$COMPOSE_WAIT_TIMEOUT" --remove-orphans); then
+              "$HOLDS" record --live "$LIVE_REPO_PATH" --stack "$stack" --good "$good" --bad "$TARGET_REF" \
+                || echo "::warning::could not record a hold for $stack; the next deploy will retry the failed version"
+            else
+              echo "::warning::per-stack rollback up failed for $stack; recover manually with: cd \"$LIVE_REPO_PATH/$stack\" && op run --no-masking --env-file=\"$LIVE_REPO_PATH/compose.env\" -- docker compose up -d --wait"
+            fi
           done
+          # Other stacks stayed at the target version and passed.
+          "$HOLDS" settle --live "$LIVE_REPO_PATH" --held "$HELD_STACKS" --failed "$CULPRITS" \
+            || echo "::warning::could not clear holds of recovered stacks"
 
       - name: Tear down new stacks (will not exist after reset)
         if: steps.plan.outputs.mode == 'whole-tree' && needs.prepare.outputs.has_new_stacks == 'true'
@@ -1377,7 +1428,14 @@ jobs:
 
       - name: Reset live tree to previous SHA
         if: steps.plan.outputs.mode == 'whole-tree'
-        run: git -C "$LIVE_REPO_PATH" reset --hard "$PREVIOUS_SHA"
+        # PREVIOUS_SHA can itself contain a version an earlier run rolled back,
+        # so held stacks go back to their good version here too. Never forced:
+        # this is also what undoes a failed forced retry.
+        run: |
+          set -euo pipefail
+          git -C "$LIVE_REPO_PATH" reset --hard "$PREVIOUS_SHA"
+          "$HOLDS" apply --live "$LIVE_REPO_PATH" --target "$PREVIOUS_SHA" \
+            || echo "::warning::could not re-apply holds"
 
       - name: Redeploy stacks at previous SHA
         if: steps.plan.outputs.mode == 'whole-tree'
@@ -1390,10 +1448,9 @@ jobs:
         # `new` stacks were torn down above and no longer exist post-reset.
         #
         # The fleet-wide scope is load-bearing, not an oversight: it is what
-        # brings a stack pinned by a prior per-stack rollback back into line
-        # with the tree. Narrowing existing_stacks to the real change set would
-        # let such a stack drift — its containers on the old image while the
-        # tree claims the new one — until it next changed. See the design doc,
+        # brings every stack's containers back into line with the tree,
+        # including held ones. Narrowing existing_stacks to the real change set
+        # would let a stack drift until it next changed. See the design doc,
         # "Scoped rollback and image quarantine", section A4.
         #
         # No `--pull always`/`--build`: roll back onto the
@@ -1425,6 +1482,14 @@ jobs:
                 --wait --wait-timeout "$COMPOSE_WAIT_TIMEOUT" --remove-orphans \
               || echo "::warning::rollback up failed for $stack; recover manually with: cd \"$LIVE_REPO_PATH/$stack\" && op run --no-masking --env-file=\"$LIVE_REPO_PATH/compose.env\" -- docker compose up -d --wait"
           done
+
+      - name: List held stacks
+        id: held
+        if: always()
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          "$HOLDS" list --live "$LIVE_REPO_PATH"
 
   notify:
     needs:
@@ -1496,6 +1561,8 @@ jobs:
           ROLLBACK_MODE: ${{ needs.rollback.outputs.mode }}
           ROLLBACK_CULPRITS: ${{ needs.rollback.outputs.culprits }}
           PREEXISTING_UNHEALTHY: ${{ needs.deploy.outputs.preexisting_unhealthy }}
+          # rollback can add holds, so its list wins when it ran.
+          HELD_STACKS: ${{ needs.rollback.outputs.held_stacks || needs.deploy.outputs.held_stacks }}
         run: |
           set -euo pipefail
 
@@ -1655,6 +1722,22 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+          # Stacks kept on an older version than the commit asks for.
+          held_line=""
+          held_names=$(jq -r '[.[] | "\(.stack) at `\(.good[0:7])`"] | join(", ")' <<<"${HELD_STACKS:-[]}" 2>/dev/null || echo "")
+          if [[ -n "$held_names" ]]; then
+            if [[ -n "$removed_line" || -n "$disabled_line" || -n "$preexisting_line" ]]; then
+              held_line=$'\n'"⏸️ **Held after rollback:** $held_names"
+            else
+              held_line=$'\n\n'"⏸️ **Held after rollback:** $held_names"
+            fi
+          fi
+          {
+            echo "held_line<<EOF"
+            echo "$held_line"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Load Discord webhook and user ID
         id: op-load-discord
         uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
@@ -1673,7 +1756,7 @@ jobs:
           status: ${{ (steps.status.outputs.overall == 'success' || steps.status.outputs.overall == 'no-changes') && 'success' || 'failure' }}
           title: "🚀 ${{ inputs.repo-name }} • ${{ steps.status.outputs.title_suffix }}"
           description: |
-            ${{ steps.status.outputs.description }}${{ steps.status.outputs.removed_line }}${{ steps.status.outputs.disabled_line }}${{ steps.status.outputs.preexisting_line }}
+            ${{ steps.status.outputs.description }}${{ steps.status.outputs.removed_line }}${{ steps.status.outputs.disabled_line }}${{ steps.status.outputs.preexisting_line }}${{ steps.status.outputs.held_line }}
             ${{ steps.status.outputs.deployment_needed == 'true' && format('
             **🔄 Pipeline Status**
             {0}', steps.status.outputs.pipeline) || '' }}
