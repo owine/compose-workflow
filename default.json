@@ -45,8 +45,23 @@
       "minimumReleaseAge": "3 days"
     },
     {
-      "groupName": "Major Docker images",
-      "groupSlug": "all-deps-major-docker",
+      "description": "One PR per image instead of all-deps. The per-image groupName is deliberate: Renovate can offer a digest update and a tag update for the same image, both editing the same line, and without a shared group they land on separate, conflicting branches. Images that must move together get their own groupName in the consuming repo, whose rules apply after these.",
+      "matchManagers": [
+        "docker-compose",
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
+      "groupName": "{{{depName}}}",
+      "groupSlug": "{{{depNameSanitized}}}"
+    },
+    {
+      "description": "Major image updates wait 3 days and are merged by hand",
       "matchManagers": [
         "docker-compose",
         "dockerfile"
