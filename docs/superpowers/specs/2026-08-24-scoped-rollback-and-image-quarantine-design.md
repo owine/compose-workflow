@@ -179,6 +179,10 @@ which is precisely the distinction the on-call reader needs first.
 
 ### What Change A explicitly does not fix
 
+> **Superseded 2026-12-23.** The paragraph below was wrong about the next deploy: the re-failing stack is
+> outside that deploy's change set, so the rollback went whole-tree, undid the unrelated update and left
+> the bad version running. `scripts/deployment/holds.sh` now keeps the stack on its last good version.
+
 With no auto-quarantine, the bad `image:` line remains on `main`. The next deploy re-applies it, fails
 on that stack, and rolls that stack back again. Unrelated updates in the same commit still land
 successfully — that is the win — but the run is still red and still pages. Stopping recurrence is
