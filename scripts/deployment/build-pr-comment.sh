@@ -17,6 +17,7 @@ set -euo pipefail
 : "${PIPELINE:=}"
 : "${REMOVED_LINE:=}"
 : "${DISABLED_LINE:=}"
+: "${DEPLOYED_PRS:=}"
 
 # Sanitize COMMIT_SUBJECT — it's user-controlled (PR commit message).
 # Strip newlines/CR, truncate to 120 chars, replace backticks (which would break
@@ -45,6 +46,11 @@ printf '**Commit:** [`%s`](https://github.com/%s/commit/%s) `%s`\n' \
   "$short_sha" "$REPOSITORY" "$TARGET_REF" "$COMMIT_SUBJECT"
 printf '**Run:** [#%s](https://github.com/%s/actions/runs/%s)\n\n' \
   "$RUN_NUMBER" "$REPOSITORY" "$RUN_ID"
+
+# Other PRs in the same deploy (only when there is more than one).
+if [[ -n "$DEPLOYED_PRS" ]]; then
+  printf '**Deployed together:** %s\n\n' "$DEPLOYED_PRS"
+fi
 
 # Description (rich status sentence).
 if [[ -n "$DESCRIPTION" ]]; then
