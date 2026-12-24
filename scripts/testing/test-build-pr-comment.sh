@@ -17,7 +17,7 @@ FAILURES=()
 
 # Every env var the script reads; each run starts from none of them set.
 VARS=(REPO_NAME TARGET_REF REPOSITORY RUN_ID RUN_NUMBER COMMIT_SUBJECT OVERALL
-      TITLE_SUFFIX DESCRIPTION PIPELINE REMOVED_LINE DISABLED_LINE)
+      TITLE_SUFFIX DESCRIPTION PIPELINE REMOVED_LINE DISABLED_LINE DEPLOYED_PRS)
 
 # run <VAR=value>... -> stdout in $OUT, exit code in $RC. Unset vars stay unset,
 # so a case that omits one exercises the script's `: "${VAR:=}"` defaults.

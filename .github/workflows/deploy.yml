@@ -1518,6 +1518,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: owine/compose-workflow
+          ref: ${{ job.workflow_sha }}
           sparse-checkout: scripts/deployment
           sparse-checkout-cone-mode: false
 
@@ -1767,8 +1768,9 @@ jobs:
           username: "Compose Deploy"
           avatar_url: "https://cdn-icons-png.flaticon.com/512/919/919853.png"
 
-      - name: Resolve PR for deploy
-        id: pr
+      # One deploy can contain several PRs (see post-pr-comments.sh); all of
+      # them get the result.
+      - name: Post PR deploy comments
         if: >-
           inputs.force-deploy != true && inputs.force-recreate != true &&
           needs.prepare.result == 'success' &&
@@ -1776,46 +1778,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TARGET_REF: ${{ inputs.target-ref }}
-          REPO_NAME: ${{ inputs.repo-name }}
-        run: |
-          set -euo pipefail
-          if ! PR=$(gh api "repos/${GH_REPO}/commits/${TARGET_REF}/pulls" \
-            --jq '[.[] | select(.merged_at != null)] | .[0].number // empty'); then
-            echo "::warning::Failed to look up PR for ${TARGET_REF} — skipping comment"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ -z "$PR" ]]; then
-            echo "ℹ️ No merged PR for ${TARGET_REF} — skipping comment"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          MARKER="<!-- compose-deploy-result:${REPO_NAME} -->"
-          if ! EXISTING=$(gh api "repos/${GH_REPO}/issues/${PR}/comments" \
-            --jq "[.[] | select(.body | startswith(\"$MARKER\"))] | .[0].id // empty"); then
-            echo "::warning::Failed to list comments on PR #${PR} — proceeding as if no existing comment (will POST instead of PATCH)"
-            EXISTING=""
-          fi
-          # Note: when no existing comment is found, $EXISTING is empty.
-          # GitHub Actions maps `comment_id=` to an empty-string output, which the
-          # next step's `[[ -n "$COMMENT_ID" ]]` guard correctly treats as falsy.
-          {
-            echo "pr=$PR"
-            echo "comment_id=$EXISTING"
-            echo "skip=false"
-          } >> "$GITHUB_OUTPUT"
-          echo "✅ Resolved PR #$PR (existing comment: ${EXISTING:-none})"
-
-      - name: Post PR deploy comment
-        if: steps.pr.conclusion == 'success' && steps.pr.outputs.skip == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR: ${{ steps.pr.outputs.pr }}
-          COMMENT_ID: ${{ steps.pr.outputs.comment_id }}
           REPO_NAME: ${{ inputs.repo-name }}
           TARGET_REF: ${{ inputs.target-ref }}
+          PREVIOUS_SHA: ${{ needs.prepare.outputs.previous_sha }}
           RUN_ID: ${{ github.run_id }}
           RUN_NUMBER: ${{ github.run_number }}
           REPOSITORY: ${{ github.repository }}
@@ -1826,18 +1791,7 @@ jobs:
           REMOVED_LINE: ${{ steps.status.outputs.removed_line }}
           DISABLED_LINE: ${{ steps.status.outputs.disabled_line }}
           COMMIT_SUBJECT: ${{ steps.commit-msg.outputs.message }}
-        run: |
-          set -euo pipefail
-          BODY=$(./scripts/deployment/build-pr-comment.sh)
-          if [[ -n "$COMMENT_ID" ]]; then
-            echo "🔄 Updating existing comment $COMMENT_ID"
-            gh api -X PATCH "repos/${GH_REPO}/issues/comments/${COMMENT_ID}" \
-              -f body="$BODY"
-          else
-            echo "📝 Posting new comment to PR #$PR"
-            gh api -X POST "repos/${GH_REPO}/issues/${PR}/comments" \
-              -f body="$BODY"
-          fi
+        run: ./scripts/deployment/post-pr-comments.sh
 
       - name: Unload Discord webhook
         uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2

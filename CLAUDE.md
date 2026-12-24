@@ -215,7 +215,8 @@ Used by `deploy.yml`. The deploy/health/rollback logic is **inlined as workflow 
 - **`lib/common.sh`** — colored logging, `validate_stack_name` / `validate_sha` / `validate_op_reference`, GitHub Actions output helpers
 - **`detect-stack-changes.sh`** — three-method detection (git diff, tree comparison, discovery analysis) for removed/existing/new stacks. Runs locally on the runner against the workspace checkout (which has full history + GitHub creds), then the workflow uses the classifications to drive teardown / sequential deploy. Cleanup of removed stacks happens in the workflow's `Teardown removed stacks` step, not in this script.
 - **`detect-critical-stacks.sh`** — scans for `com.compose.tier: infrastructure` labels, emits JSON array
-- **`build-pr-comment.sh`** — builds the deploy-status PR comment body (used by the notify job's PR-comment step)
+- **`build-pr-comment.sh`** — builds the deploy-status PR comment body (called by `post-pr-comments.sh`)
+- **`post-pr-comments.sh`** — posts or updates that comment on every merged PR between the previously deployed commit and the target, since one deploy can contain several PRs merged seconds apart. Covered by `scripts/testing/test-post-pr-comments.sh`
 - **`classify-rollback-scope.sh`** — decides whether a failed deploy can be rolled back `per-stack` or needs `whole-tree`; anything uncertain is `whole-tree`. Covered by `scripts/testing/test-classify-rollback-scope.sh`
 - **`holds.sh`** — remembers a rolled-back stack (`<live>/.git/compose-holds.json`: last good + failed commit) and keeps it on the good version until its directory changes. Commands: `apply`, `last-good`, `restore`, `record`, `settle`, `list`. Covered by `scripts/testing/test-holds.sh`
 - **`preexisting-unhealthy.sh`** — `classify` (before/after `compose ps` snapshots → `preexisting`|`fail`), `converged` (desired config hash + image ID per service vs. the containers' labels) and `readiness` (non-exempt containers → `ready`|`pending`|`failed`). Lets an existing stack pass when the only failing containers were already failing before `up` and kept their container ID. Installed to `$RUNNER_TEMP/preexisting/` with `lib/common.sh`, since `.compose-workflow` is only re-fetched after the target checkout when `shared-networks` is set. Doubt resolves to `fail`. Covered by `scripts/testing/test-preexisting-unhealthy.sh`
@@ -355,6 +356,7 @@ Follow `docs/superpowers/runbooks/adding-a-new-host.md` (the generic step-by-ste
 │   │   ├── ensure-shared-networks.sh
 │   │   ├── holds.sh
 │   │   ├── preexisting-unhealthy.sh
+│   │   ├── post-pr-comments.sh
 │   │   └── build-pr-comment.sh
 │   └── testing/
 │       ├── test-*.sh             # unit tests, one or more per script; CI-gated
