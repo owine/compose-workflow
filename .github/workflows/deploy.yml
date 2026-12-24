@@ -320,7 +320,16 @@ jobs:
           set -euo pipefail
           CURRENT_SHA=$(git -C "$LIVE_REPO_PATH" rev-parse HEAD)
           DIRTY="$(git -C "$LIVE_REPO_PATH" status --porcelain)"
-          if [[ -n "$DIRTY" ]]; then
+          # Never deploy an older commit over a newer one (runs out of order,
+          # or an old run re-run by hand): the live tree already contains it.
+          # Checked before the dirty test, since a held stack keeps the tree
+          # dirty. force-deploy overrides it. An unknown commit is not an
+          # ancestor, so it deploys.
+          if [[ "$FORCE_DEPLOY" != "true" && "$CURRENT_SHA" != "$TARGET_REF" ]] \
+              && git -C "$LIVE_REPO_PATH" merge-base --is-ancestor "$TARGET_REF" "$CURRENT_SHA" 2>/dev/null; then
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$TARGET_REF is older than the deployed commit $CURRENT_SHA; skipping deploy phase"
+          elif [[ -n "$DIRTY" ]]; then
             # A dirty live tree almost always means a prior per-stack rollback
             # left a stack pinned at the previous SHA (git checkout <sha> -- dir/
             # moves the worktree but not HEAD, so the SHA comparison below
