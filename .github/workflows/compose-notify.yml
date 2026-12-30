@@ -20,7 +20,7 @@ on:
         required: true
         type: string
       actionlint-result:
-        description: "Result of actionlint job (success/failure/skipped)"
+        description: "Result of the arbitre workflow validation (success/failure/skipped)"
         required: true
         type: string
       lint-result:
@@ -100,7 +100,7 @@ jobs:
             **⚙️ Workflow Issues:**
             • GitHub Actions workflow validation failed
             • Review the **Workflow Validation** job for details
-            • Test locally: `npx @kjanat/actionlint@1.17.1`' || '' }}${{ inputs.lint-result == 'failure' && '
+            • Test locally: `uvx arbitre@3.2.0 --profile correctness`' || '' }}${{ inputs.lint-result == 'failure' && '
 
             **📋 Stack Validation:**
             • Review stack validation errors in workflow logs

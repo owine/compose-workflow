@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  # Single job: yamllint + actionlint + shellcheck run as steps on ONE runner.
+  # Single job: yamllint + arbitre + shellcheck run as steps on ONE runner.
   # Previously three separate jobs each booted a runner and did its own
   # checkout to run a single seconds-long command — runner startup dwarfed the
   # work. Each step uses continue-on-error so all three always run (no
@@ -19,9 +19,9 @@ jobs:
   #
   # ubuntu-slim: GitHub's 1-vCPU container runner (Ubuntu 24.04 image, no
   # Docker daemon, hard 15-min job kill). The label floats and Renovate
-  # deliberately doesn't track it. Slim lacks yamllint and ships apt's older
-  # shellcheck, so the next step installs both at pinned versions; actionlint
-  # runs from npm because its Action needs Docker.
+  # deliberately doesn't track it. Slim lacks yamllint and arbitre and ships
+  # apt's older shellcheck, so the next step installs all three at pinned
+  # versions.
   lint:
     runs-on: ubuntu-slim
     timeout-minutes: 10
@@ -29,19 +29,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      # Versions match what ubuntu-26.04 shipped. Each pin carries a TRAILING
-      # `# renovate:` comment for the trailing-annotation customManager in
-      # .github/renovate.json. Keep them inline in this script as lowercase
+      # yamllint and shellcheck match what ubuntu-26.04 shipped. Each pin
+      # carries a TRAILING `# renovate:` comment for the trailing-annotation
+      # customManager in .github/renovate.json. Keep them inline in this script as lowercase
       # shell, NOT as `*_VERSION:` env keys: customManagers:githubActionsVersions
       # reads a comment as the LEADING annotation of the next `*_VERSION:` line,
       # so two stacked env pins would cross-wire (yamllint's comment on
       # shellcheck's value).
-      - name: Install yamllint and shellcheck
+      - name: Install yamllint, arbitre and shellcheck
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           pipx install "yamllint==1.38.0"  # renovate: datasource=pypi depName=yamllint
+          pipx install "arbitre==3.2.0"  # renovate: datasource=pypi depName=arbitre
           pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
 
           sc_version="0.12.0"  # renovate: datasource=github-releases depName=koalaman/shellcheck
@@ -63,16 +64,15 @@ jobs:
         continue-on-error: true
         run: yamllint --strict --config-file .yamllint .
 
-      # npm package, not the kjanat/actionlint Action: the Action is a Docker
-      # container action and slim has no Docker daemon. Same tool and version
-      # (native linux-x64 binary); the `@kjanat/actionlint` customManager and
-      # the `actionlint` packageRule in .github/renovate.json keep it in step
-      # with the Action that compose-lint.yml still uses. Its shellcheck pass
-      # uses the shellcheck installed above.
-      - name: Run actionlint
+      # The PyPI package installed above, at the same version as the
+      # jdx/arbitre Action in compose-lint.yml; the `arbitre` packageRule in
+      # .github/renovate.json bumps both on one branch. Its shellcheck pass uses
+      # the shellcheck installed above, and naming it makes a missing binary
+      # fail the step instead of skipping the `run:` script checks.
+      - name: Run arbitre
         id: actionlint
         continue-on-error: true
-        run: npx --yes @kjanat/actionlint@1.17.1
+        run: arbitre --profile correctness --shellcheck=shellcheck
 
       - name: Run shellcheck on deployment scripts
         id: shellcheck
@@ -113,20 +113,20 @@ jobs:
           SHELLCHECK_OUTCOME: ${{ steps.shellcheck.outcome }}
         run: |
           echo "📝 yamllint:   $YAMLLINT_OUTCOME"
-          echo "⚙️  actionlint: $ACTIONLINT_OUTCOME"
+          echo "⚙️  arbitre:    $ACTIONLINT_OUTCOME"
           echo "🐚 shellcheck: $SHELLCHECK_OUTCOME"
           echo ""
 
           fail=0
           [[ "$YAMLLINT_OUTCOME" == "failure" ]] && { echo "❌ YAML formatting issues found"; fail=1; }
-          [[ "$ACTIONLINT_OUTCOME" == "failure" ]] && { echo "❌ Workflow (actionlint) issues found"; fail=1; }
+          [[ "$ACTIONLINT_OUTCOME" == "failure" ]] && { echo "❌ Workflow (arbitre) issues found"; fail=1; }
           [[ "$SHELLCHECK_OUTCOME" == "failure" ]] && { echo "❌ Shell script issues found"; fail=1; }
 
           if [[ $fail -eq 1 ]]; then
             echo ""
             echo "🛠️  Test locally:"
             echo "   yamllint --strict --config-file .yamllint ."
-            echo "   npx @kjanat/actionlint@1.17.1"
+            echo "   uvx arbitre@3.2.0 --profile correctness"
             echo "   shellcheck scripts/**/*.sh"
             exit 1
           fi
