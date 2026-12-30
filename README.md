@@ -101,7 +101,7 @@ List those networks in `shared-networks` (space-separated). Before any stack sta
 ├── .yamllint                     # yamllint configuration
 ├── compose.env                   # env file with op:// references
 ├── .github/
-│   ├── actionlint.yaml           # declares the runner-label
+│   ├── actionlint.yaml           # declares the runner-label; arbitre reads it
 │   └── workflows/
 │       ├── lint.yml              # calls compose-lint.yml
 │       └── deploy.yml            # calls compose-workflow's deploy.yml
@@ -110,7 +110,7 @@ List those networks in `shared-networks` (space-separated). Before any stack sta
 └── ...
 ```
 
-`actionlint.yaml` must declare the runner label or PRs fail with "label X is unknown":
+`actionlint.yaml` declares the runner label. arbitre, the workflow linter, reads it too (the filename is the one its predecessor used). A job with a bare `runs-on: <label>` fails lint with "label X is unknown" if the label isn't listed. arbitre doesn't check a label written next to `self-hosted`, so a typo in `[self-hosted, <label>]` passes lint and the job just queues:
 ```yaml
 self-hosted-runner:
   labels:
@@ -221,7 +221,7 @@ Re-enable by uncommenting and pushing; `up --wait` recreates the service.
 
 ```bash
 # Lint workflow files
-npx @kjanat/actionlint@1.17.1   # lints .github/workflows/ by default
+uvx arbitre@3.2.0 --profile correctness   # lints .github/workflows/ by default
 yamllint --strict .github/workflows/*.yml
 
 # Lint deployment scripts
@@ -281,7 +281,7 @@ For self-hosted runner setup or migration of a new host, see [the runbook](docs/
 
 ## Contributing
 
-1. Run `npx @kjanat/actionlint@1.17.1`, `yamllint --strict`, `shellcheck`, and zizmor (see Testing and Development) on changed files. `zizmor.yml` runs it in CI per the fleet convention in owine/renovate-config's README
+1. Run `uvx arbitre@3.2.0 --profile correctness`, `yamllint --strict`, `shellcheck`, and zizmor (see Testing and Development) on changed files. `zizmor.yml` runs it in CI per the fleet convention in owine/renovate-config's README
 2. Update CLAUDE.md and README.md when behavior changes
 3. For breaking changes (new required input on a reusable workflow), bump every caller's SHA pin in the same push session — Renovate eventually does this but with a window of broken deploys in between
 

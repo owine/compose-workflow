@@ -4,7 +4,7 @@ on:
   workflow_call:
     outputs:
       actionlint-result:
-        description: "Result of actionlint validation (success/failure/skipped)"
+        description: "Result of arbitre workflow validation (success/failure/skipped); named for the linter it replaced, callers read it"
         value: ${{ jobs.lint.outputs.actionlint-result }}
       lint-result:
         description: "Result of stack lint validation (success/failure/skipped)"
@@ -48,7 +48,7 @@ on:
         default: 'linux/amd64'
 
 jobs:
-  # Single job: actionlint + all stack validations run on ONE runner.
+  # Single job: arbitre + all stack validations run on ONE runner.
   # Previously a matrix spun up a separate runner per stack (plus standalone
   # actionlint/lint-summary/results jobs); that wasted runner startup time for
   # what are two fast shell scripts. The loop below replicates the matrix's
@@ -96,10 +96,18 @@ jobs:
           echo "Runner: ${{ runner.os }} ${{ runner.arch }}"
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-      - name: Run actionlint
+      # `profile: correctness` is the actionlint-equivalent rule set. The default
+      # profile adds policy rules that the caller repos fail. Naming shellcheck
+      # makes a missing binary fail the step (exit 3); without the flag arbitre
+      # would skip the `run:` script checks. The step id stays `actionlint`: it
+      # feeds the `actionlint-result` output that callers pass on.
+      - name: Run arbitre
         id: actionlint
-        uses: kjanat/actionlint@220b76cfa568e00ed8b3c476898f849a722b88e2 # v1.17.1
+        uses: jdx/arbitre@5af0583c9b2d2fa84da88c0fa459e941abdee12b # v3.2.0
         continue-on-error: true
+        with:
+          profile: correctness
+          args: --shellcheck=shellcheck
 
       - name: Configure 1Password Service Account
         uses: 1password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8  # v5.0.2
@@ -292,7 +300,7 @@ jobs:
           echo "actionlint-result=$ACTIONLINT_OUTCOME" >> "$GITHUB_OUTPUT"
           echo "lint-result=$STACKS_OUTCOME" >> "$GITHUB_OUTPUT"
 
-          echo "⚙️  Workflow validation (actionlint): $ACTIONLINT_OUTCOME"
+          echo "⚙️  Workflow validation (arbitre): $ACTIONLINT_OUTCOME"
           echo "📋 Stack validation:                 $STACKS_OUTCOME"
           echo "🔁 Renovate config validation:       $RENOVATE_OUTCOME"
 
@@ -300,7 +308,7 @@ jobs:
           # the gate failing still propagates results to downstream needs jobs.
           # 'skipped' renovate == config unchanged (step gated off) — treat as pass.
           if [[ "$ACTIONLINT_OUTCOME" != "success" || "$STACKS_OUTCOME" != "success" || ( "$RENOVATE_OUTCOME" != "success" && "$RENOVATE_OUTCOME" != "skipped" ) ]]; then
-            echo "::error::Lint failed (actionlint=$ACTIONLINT_OUTCOME, stacks=$STACKS_OUTCOME, renovate=$RENOVATE_OUTCOME)"
+            echo "::error::Lint failed (arbitre=$ACTIONLINT_OUTCOME, stacks=$STACKS_OUTCOME, renovate=$RENOVATE_OUTCOME)"
             exit 1
           fi
           echo "🎉 All lint checks passed"

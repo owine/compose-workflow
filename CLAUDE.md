@@ -31,7 +31,7 @@ Six workflows live in `.github/workflows/`. `compose-lint.yml`, `compose-securit
 
 #### 2. Security and Notify Workflows (`compose-security.yml`, `compose-notify.yml`)
 - `compose-security.yml` runs the Trivy IaC config scan on the caller repo and outputs `trivy-result`
-- `compose-notify.yml` posts one Discord summary from the scan, actionlint and stack-lint results
+- `compose-notify.yml` posts one Discord summary from the scan, arbitre and stack-lint results
 
 #### 3. Deploy Workflow (`deploy.yml`)
 - **Purpose**: Deploys to caller repo's host via a self-hosted runner that lives on the host itself
@@ -61,7 +61,7 @@ Six workflows live in `.github/workflows/`. `compose-lint.yml`, `compose-securit
     external `timeout` SIGKILLs it mid-recreate
 
 #### 4. Workflow Lint (`workflow-lint.yml`)
-- **Purpose**: yamllint + actionlint for the workflow files themselves, shellcheck for `scripts/`, plus a `test` job that runs every `scripts/testing/test-*.sh` (new test scripts are picked up by the pattern; manual helpers must not be named `test-*`)
+- **Purpose**: yamllint + arbitre for the workflow files themselves, shellcheck for `scripts/`, plus a `test` job that runs every `scripts/testing/test-*.sh` (new test scripts are picked up by the pattern; manual helpers must not be named `test-*`)
 
 #### 5. zizmor (`zizmor.yml`)
 - **Purpose**: GitHub Actions security lint for this repo's own workflows; fails on any finding at medium severity or above
@@ -90,7 +90,7 @@ Calling repos must have:
 ├── .yamllint                     # yamllint configuration
 ├── compose.env                   # env file with op:// references
 ├── .github/
-│   ├── actionlint.yaml           # declares the runner-label (`piwine`, etc.)
+│   ├── actionlint.yaml           # declares the runner-label (`piwine`, etc.); arbitre reads it
 │   └── workflows/
 │       ├── lint.yml              # calls compose-lint.yml
 │       └── deploy.yml            # calls compose-workflow's deploy.yml
@@ -101,7 +101,7 @@ Calling repos must have:
 └── ...
 ```
 
-`actionlint.yaml` is mandatory — without it, CI lint blocks PRs with "label X is unknown" once a workflow uses `runs-on: [self-hosted, <label>]`:
+`actionlint.yaml` declares the runner label. arbitre, the workflow linter, reads it too (the filename is the one its predecessor used). A job with a bare `runs-on: <label>` fails lint with "label X is unknown" if the label isn't listed. arbitre doesn't check a label written next to `self-hosted`, so a typo in `[self-hosted, <label>]` passes lint and the job just queues:
 
 ```yaml
 self-hosted-runner:
@@ -228,7 +228,7 @@ The previously-existing `deploy-stacks.sh`, `health-check.sh`, `rollback-stacks.
 
 ```bash
 # Lint workflow files
-npx @kjanat/actionlint@1.17.1   # lints .github/workflows/ by default
+uvx arbitre@3.2.0 --profile correctness   # lints .github/workflows/ by default
 yamllint --strict .github/workflows/*.yml
 
 # Lint deployment scripts
@@ -263,7 +263,7 @@ docker compose -f stack/compose.yaml config
 - Secret scanning is NOT a workflow step: the GitGuardian GitHub App checks every PR, and GitHub secret scanning + push protection cover the repos. `compose-security.yml` runs only the Trivy IaC scan (ggshield removed 2026-12)
 - yamllint formatting validation
 - `docker compose config` syntax validation
-- Single `lint` job: actionlint runs as a step, then every stack is validated sequentially in one runner (a `failed=()` loop preserves the old matrix's `fail-fast: false` without per-stack runner startup). Posts one `lint / lint` status check.
+- Single `lint` job: arbitre runs as a step, then every stack is validated sequentially in one runner (a `failed=()` loop preserves the old matrix's `fail-fast: false` without per-stack runner startup). Posts one `lint / lint` status check.
 - Discord notifications
 
 ### Deploy Pipeline
@@ -309,7 +309,7 @@ docker compose -f stack/compose.yaml config
 
 ### Updating Workflows
 
-1. Run `npx @kjanat/actionlint@1.17.1`, `yamllint --strict` and zizmor (see Development Commands) on the modified workflow file
+1. Run `uvx arbitre@3.2.0 --profile correctness`, `yamllint --strict` and zizmor (see Development Commands) on the modified workflow file
 2. For bash logic changes, run `shellcheck` on the affected script
 3. For deploy.yml changes, callers will pick up the new SHA via Renovate auto-bumps. Breaking changes (new required input) need a coordinated push: bump every caller's pin in the same minute to avoid a window of broken deploys
 4. Update CLAUDE.md and README.md when behavior changes
@@ -331,7 +331,7 @@ Follow `docs/superpowers/runbooks/adding-a-new-host.md` (the generic step-by-ste
 
 ```
 ├── .github/
-│   ├── actionlint.yaml           # self-hosted runner labels
+│   ├── actionlint.yaml           # self-hosted runner labels, read by arbitre
 │   └── workflows/
 │       ├── compose-lint.yml      # reusable lint workflow
 │       ├── compose-security.yml  # reusable Trivy IaC scan
